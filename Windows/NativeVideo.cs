@@ -262,6 +262,38 @@ namespace MusicRoom
             Shown += delegate { Start(); };
         }
 
+        internal void SetOLED(bool oled)
+        {
+            BackColor = oled ? Color.Black : Color.FromArgb(22, 22, 24);
+            StyleControls(this, oled);
+        }
+
+        void StyleControls(Control parent, bool oled)
+        {
+            foreach (Control child in parent.Controls)
+            {
+                var button = child as Button;
+                if (button != null)
+                {
+                    button.FlatStyle = oled ? FlatStyle.Flat : FlatStyle.Standard;
+                    button.BackColor = oled ? Color.FromArgb(18, 19, 22) : SystemColors.Control;
+                    button.ForeColor = oled ? Color.WhiteSmoke : SystemColors.ControlText;
+                    button.FlatAppearance.BorderColor = oled ? Color.FromArgb(60, 62, 68) : SystemColors.ControlDark;
+                    button.UseVisualStyleBackColor = !oled;
+                }
+                var choice = child as ComboBox;
+                if (choice != null)
+                {
+                    choice.BackColor = oled ? Color.FromArgb(18, 19, 22) : SystemColors.Window;
+                    choice.ForeColor = oled ? Color.WhiteSmoke : SystemColors.WindowText;
+                    choice.FlatStyle = oled ? FlatStyle.Flat : FlatStyle.Standard;
+                }
+                if (child is TrackBar) child.BackColor = oled ? Color.Black : SystemColors.Control;
+                else if (child is Panel && child != surface) child.BackColor = oled ? Color.Black : Color.Empty;
+                StyleControls(child, oled);
+            }
+        }
+
         void Start()
         {
             try

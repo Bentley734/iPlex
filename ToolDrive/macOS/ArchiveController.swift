@@ -47,6 +47,10 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
     func setIPlexAppearance(_ appearance: [String: Any]) {
         guard iplexAppearance != appearance as NSDictionary else { return }
         iplexAppearance = appearance as NSDictionary
+        let oled = appearance["oled"] as? Bool == true
+        content.wantsLayer = true
+        content.layer?.backgroundColor = (oled ? NSColor.black : NSColor.clear).cgColor
+        web?.underPageBackgroundColor = oled ? .black : .clear
         publishIPlexAppearance()
     }
 
@@ -224,7 +228,7 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
-        web.underPageBackgroundColor = .clear
+        web.underPageBackgroundColor = iplexAppearance?["oled"] as? Bool == true ? .black : .clear
         installCatalogContent()
         do {
             libraryController = try LibraryController(baseURL: dataURL.appendingPathComponent("Library", isDirectory: true))

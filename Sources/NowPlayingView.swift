@@ -89,8 +89,10 @@ struct NowPlayingView: View {
                 .animation(!reduceMotion ? .easeInOut(duration: 0.8) : nil,
                            value: palette?.wash(in: theme.scheme))
                 .overlay {
-                    RadialGradient(colors: [accent.opacity(0.17), .clear], center: .topLeading,
-                                   startRadius: 0, endRadius: 950)
+                    if !theme.isOLED {
+                        RadialGradient(colors: [accent.opacity(0.17), .clear], center: .topLeading,
+                                       startRadius: 0, endRadius: 950)
+                    }
                 }
                 .overlay { glassArtworkBackdrop }
                 .ignoresSafeArea()
@@ -129,7 +131,7 @@ struct NowPlayingView: View {
     }
 
     @ViewBuilder private var glassArtworkBackdrop: some View {
-        if !archiveMode, !reduceTransparency, wallpaper.image == nil, let image = library.playingArtwork {
+        if !theme.isOLED, !archiveMode, !reduceTransparency, wallpaper.image == nil, let image = library.playingArtwork {
             GeometryReader { geometry in
                 #if os(macOS)
                 let artwork = Image(nsImage: image)

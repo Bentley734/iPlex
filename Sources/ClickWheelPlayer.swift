@@ -1,29 +1,39 @@
 import SwiftUI
 
 struct MiniPlayerContent: View {
+    @MusicAppearance private var theme
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var library: LibraryModel
     let style: MiniPlayerStyle
     let close: () -> Void
 
     var body: some View {
-        if style == .queue {
-            QueueMiniPlayer(library: library, close: close)
-        } else if style == .desktop98 {
-            DesktopMiniPlayer(library: library, close: close)
-        } else {
-            ClickWheelPlayer(library: library,
-                             video: style == .video || style == .videoBlack,
-                             blackShell: style == .classicBlack || style == .videoBlack, close: close)
+        Group {
+            if style == .queue {
+                QueueMiniPlayer(library: library, close: close)
+            } else if style == .desktop98 {
+                DesktopMiniPlayer(library: library, close: close)
+            } else {
+                ClickWheelPlayer(library: library,
+                                 video: style == .video || style == .videoBlack,
+                                 blackShell: style == .classicBlack || style == .videoBlack, close: close)
+            }
         }
+        .environment(\.colorScheme, theme.isOLED ? .dark : colorScheme)
     }
 }
 
 private struct DesktopMiniPlayer: View {
+    @MusicAppearance private var theme
     @ObservedObject var library: LibraryModel
     let close: () -> Void
-    private let shell = Color(red: 0.82, green: 0.83, blue: 0.78)
-    private let screen = Color(red: 0.055, green: 0.10, blue: 0.10)
-    private let accent = Color(red: 0.34, green: 0.77, blue: 0.67)
+    private var shell: Color { theme.isOLED ? theme.surface : Color(red: 0.82, green: 0.83, blue: 0.78) }
+    private var screen: Color { theme.isOLED ? .black : Color(red: 0.055, green: 0.10, blue: 0.10) }
+    private var accent: Color { theme.isOLED ? theme.accent : Color(red: 0.34, green: 0.77, blue: 0.67) }
+    private var titleColors: [Color] {
+        theme.isOLED ? [.black, theme.surface] :
+            [Color(red: 0.11, green: 0.24, blue: 0.34), Color(red: 0.15, green: 0.39, blue: 0.36)]
+    }
 
     private var duration: Double { max(1, library.state.duration) }
     private var elapsed: Double { min(duration, max(0, library.state.elapsed)) }
@@ -33,22 +43,22 @@ private struct DesktopMiniPlayer: View {
             HStack {
                 Label("iPlex Desktop ’98", systemImage: "opticaldisc")
                     .font(.system(.headline, design: .monospaced))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(theme.isOLED ? theme.text : .white)
                 Spacer()
                 Button("Back to Library", systemImage: "xmark", action: close)
                     .labelStyle(.iconOnly).buttonStyle(.bordered)
-                    .foregroundStyle(.white).tint(.white)
+                    .foregroundStyle(theme.isOLED ? theme.text : .white)
+                    .tint(theme.isOLED ? theme.accent : .white)
             }
             .padding(.horizontal, 9).padding(.vertical, 4)
-            .background(.linearGradient(colors: [.init(red: 0.11, green: 0.24, blue: 0.34),
-                                                  .init(red: 0.15, green: 0.39, blue: 0.36)],
+            .background(.linearGradient(colors: titleColors,
                                         startPoint: .leading, endPoint: .trailing))
 
             VStack(alignment: .leading, spacing: 7) {
                 artwork
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 Text(library.currentTrack?.title ?? library.state.title)
-                    .font(.headline).lineLimit(1).foregroundStyle(.white)
+                    .font(.headline).lineLimit(1).foregroundStyle(theme.isOLED ? theme.text : .white)
                 Text([library.currentTrack?.artist ?? library.playingAlbum?.artist,
                       library.currentTrack?.album ?? library.playingAlbum?.title]
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
@@ -95,9 +105,9 @@ private struct DesktopMiniPlayer: View {
         .frame(maxWidth: 520, maxHeight: 580)
         .background(shell)
         .overlay { bevel.allowsHitTesting(false) }
-        .foregroundStyle(Color(white: 0.10))
-        .tint(Color(red: 0.12, green: 0.35, blue: 0.31))
-        .environment(\.colorScheme, .light)
+        .foregroundStyle(theme.isOLED ? theme.text : Color(white: 0.10))
+        .tint(theme.isOLED ? theme.accent : Color(red: 0.12, green: 0.35, blue: 0.31))
+        .environment(\.colorScheme, theme.isOLED ? .dark : .light)
         #if os(tvOS)
         .onExitCommand(perform: close)
         .onPlayPauseCommand { library.player.toggle() }
@@ -118,7 +128,8 @@ private struct DesktopMiniPlayer: View {
     }
 
     private var bevel: some View {
-        Rectangle().strokeBorder(.linearGradient(colors: [.white, .white.opacity(0.85), .black.opacity(0.68)],
+        Rectangle().strokeBorder(.linearGradient(colors: theme.isOLED ? [.white.opacity(0.15), .white.opacity(0.04), .black] :
+                                                    [.white, .white.opacity(0.85), .black.opacity(0.68)],
                                                   startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 2)
     }
 
@@ -228,6 +239,7 @@ private struct QueueMiniPlayer: View {
 }
 
 struct ClickWheelPlayer: View {
+    @MusicAppearance private var theme
     @ObservedObject var library: LibraryModel
     let video: Bool
     let blackShell: Bool
@@ -240,14 +252,41 @@ struct ClickWheelPlayer: View {
     @State private var previousAngle: Double?
     @State private var previewPosition: Double?
 
-    private var shellInk: Color { video || blackShell ? .white : Color(red: 0.17, green: 0.21, blue: 0.26) }
+    private var shellInk: Color {
+        if theme.isOLED { return theme.text }
+        return video || blackShell ? .white : Color(red: 0.17, green: 0.21, blue: 0.26)
+    }
     private var shellColors: [Color] {
+        if theme.isOLED { return [.black, theme.surface, .black] }
         if blackShell { return [Color(white: 0.20), Color(white: 0.075), .black] }
         if video { return [Color(white: 0.23), Color(red: 0.085, green: 0.09, blue: 0.106), .black] }
         return [Color(white: 0.99), Color(red: 0.86, green: 0.88, blue: 0.88), Color(white: 0.73)]
     }
-    private var displayInk: Color { video ? Color(red: 0.91, green: 0.96, blue: 1) : Color(red: 0.13, green: 0.24, blue: 0.19) }
-    private var displayAccent: Color { video ? Color(red: 0.52, green: 0.83, blue: 1) : Color(red: 0.21, green: 0.38, blue: 0.30) }
+    private var shellEdgeOpacity: Double {
+        if theme.isOLED { return 0.12 }
+        return video || blackShell ? 0.22 : 0.8
+    }
+    private var displayInk: Color {
+        if theme.isOLED { return theme.text }
+        return video ? Color(red: 0.91, green: 0.96, blue: 1) : Color(red: 0.13, green: 0.24, blue: 0.19)
+    }
+    private var displayAccent: Color {
+        if theme.isOLED { return theme.accent }
+        return video ? Color(red: 0.52, green: 0.83, blue: 1) : Color(red: 0.21, green: 0.38, blue: 0.30)
+    }
+    private var displayBezel: Color {
+        if theme.isOLED { return theme.surface }
+        return video || blackShell ? Color(white: 0.035) : Color(white: 0.43)
+    }
+    private var displayColors: [Color] {
+        if theme.isOLED { return [.black, .black] }
+        return video ? [Color(red: 0.11, green: 0.17, blue: 0.23), Color(red: 0.045, green: 0.08, blue: 0.115)] :
+            [Color(red: 0.91, green: 0.95, blue: 0.80), Color(red: 0.73, green: 0.83, blue: 0.68)]
+    }
+    private var wheelColors: [Color] {
+        if theme.isOLED { return [theme.surface, .black] }
+        return video || blackShell ? [Color(white: 0.21), Color(white: 0.06)] : [Color(white: 0.99), Color(white: 0.86)]
+    }
     private var duration: Double { library.state.duration.isFinite ? max(0, library.state.duration) : 0 }
     private var position: Double { previewPosition ?? library.state.elapsed }
 
@@ -275,7 +314,7 @@ struct ClickWheelPlayer: View {
                                          startPoint: .topLeading, endPoint: .bottomTrailing))
                     .overlay {
                         RoundedRectangle(cornerRadius: 35)
-                            .strokeBorder(.white.opacity(video || blackShell ? 0.22 : 0.8), lineWidth: 1)
+                            .strokeBorder(.white.opacity(shellEdgeOpacity), lineWidth: 1)
                     }
                     .shadow(color: .black.opacity(0.28), radius: 18, x: 0, y: 8)
             }
@@ -334,14 +373,12 @@ struct ClickWheelPlayer: View {
         .padding(wide ? 20 : 12)
         .background {
             RoundedRectangle(cornerRadius: 12)
-                .fill(LinearGradient(colors: video ?
-                    [Color(red: 0.11, green: 0.17, blue: 0.23), Color(red: 0.045, green: 0.08, blue: 0.115)] :
-                    [Color(red: 0.91, green: 0.95, blue: 0.80), Color(red: 0.73, green: 0.83, blue: 0.68)],
+                .fill(LinearGradient(colors: displayColors,
                                      startPoint: .top, endPoint: .bottom))
-                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(displayAccent.opacity(0.5), lineWidth: 1) }
+                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(displayAccent.opacity(theme.isOLED ? 0.18 : 0.5), lineWidth: 1) }
         }
         .padding(video ? 7 : 4)
-        .background(video || blackShell ? Color(white: 0.035) : Color(white: 0.43), in: RoundedRectangle(cornerRadius: 16))
+        .background(displayBezel, in: RoundedRectangle(cornerRadius: 16))
     }
 
     private func cover(size: CGFloat) -> some View {
@@ -366,9 +403,8 @@ struct ClickWheelPlayer: View {
         let offset = size * 0.36
         let circle = ZStack {
             Circle()
-                .fill(LinearGradient(colors: video || blackShell ? [Color(white: 0.21), Color(white: 0.06)] :
-                        [Color(white: 0.99), Color(white: 0.86)], startPoint: .top, endPoint: .bottom))
-                .overlay { Circle().strokeBorder(shellInk.opacity(0.35), lineWidth: 1) }
+                .fill(LinearGradient(colors: wheelColors, startPoint: .top, endPoint: .bottom))
+                .overlay { Circle().strokeBorder(shellInk.opacity(theme.isOLED ? 0.12 : 0.35), lineWidth: 1) }
             key(.menu, text: "MENU", label: "Back to Library", size: size, action: close)
                 .offset(y: -offset + size * 0.025)
             key(.previous, symbol: "backward.end.fill", label: "Previous or restart track", size: size,

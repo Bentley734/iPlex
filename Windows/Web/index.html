@@ -1,11 +1,12 @@
 <!doctype html>
-<html lang="en" data-glass>
+<html lang="en" data-glass data-theme="liquidGlass">
 <head>
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: https://image.tmdb.org https://metadata-static.plex.tv; media-src https://media.musicroom.invalid blob:; connect-src https://media.musicroom.invalid; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>iPlex</title>
   <link rel="icon" href="prismatic-note-dark.ico">
+  <script src="theme.js"></script>
   <link rel="stylesheet" href="style.css">
   <script defer src="playback.js"></script>
   <script defer src="clickwheel.js"></script>
@@ -14,6 +15,7 @@
   <script defer src="video.js"></script>
   <script defer src="music.js"></script>
   <link rel="stylesheet" href="gradient-background.css">
+  <link rel="stylesheet" href="oled-theme.css">
   <script defer src="wallpaper.js"></script>
 </head>
 <body>
@@ -398,6 +400,13 @@
     </section>
     <section id="glass-colors" aria-labelledby="glass-colors-heading">
       <h2 id="glass-colors-heading">Liquid Glass</h2>
+      <label class="theme-choice" for="appearance-theme">Theme
+        <select id="appearance-theme">
+          <option value="liquidGlass">Liquid Glass</option>
+          <option value="oled">Liquid Glass OLED</option>
+        </select>
+      </label>
+      <p id="oled-theme-note" hidden>Pure black backgrounds with darker glass. Saved background images and gradients return when you switch back. Artwork colors can still tint accents.</p>
       <div class="glass-color">
         <label for="glass-text-color">Text Color</label>
         <input type="color" id="glass-text-color" value="#f2f7ff">

@@ -53,19 +53,21 @@
   window.refreshIPlexArchivePlex = () => window.toolMac.plex({action:'status'});
 
   window.applyIPlexArchiveAppearance = settings => {
+    const oled = settings.oled === true;
+    root.toggleAttribute('data-iplex-oled', oled);
     title.textContent = settings.title || 'Tool Drive';
     root.style.setProperty('--iplex-text', settings.text);
     root.style.setProperty('--iplex-accent', settings.accent);
     root.style.setProperty('--iplex-density', settings.density);
-    root.style.setProperty('--iplex-tint', settings.tint || 'transparent');
-    root.style.setProperty('--iplex-background', settings.background || 'transparent');
-    if (settings.background && settings.tint) {
+    root.style.setProperty('--iplex-tint', oled ? 'transparent' : settings.tint || 'transparent');
+    root.style.setProperty('--iplex-background', oled ? '#000000' : settings.background || 'transparent');
+    if (!oled && settings.background && settings.tint) {
       root.style.setProperty('--iplex-wash', 'color-mix(in srgb, var(--iplex-tint) calc(7% + 12% * var(--iplex-density)), transparent)');
     } else {
       root.style.removeProperty('--iplex-wash');
     }
     root.toggleAttribute('data-iplex-hover', settings.hover);
-    const gradient = settings.gradient;
+    const gradient = oled ? null : settings.gradient;
     root.toggleAttribute('data-animated-gradient', Boolean(gradient));
     if (gradient) {
       root.dataset.gradientMotion = gradient.motion;
