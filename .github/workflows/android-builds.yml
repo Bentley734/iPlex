@@ -1,0 +1,282 @@
+name: Android development builds
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['main']
+    paths:
+      - 'Android/**'
+      - 'ToolDrive/Mobile/ToolDrive/catalog.json'
+      - '.github/workflows/android-builds.yml'
+  pull_request:
+    paths:
+      - 'Android/**'
+      - 'ToolDrive/Mobile/ToolDrive/catalog.json'
+      - '.github/workflows/android-builds.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Test and build Android preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Set up JDK 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+      - name: Install pinned Android SDK packages
+        shell: bash
+        run: |
+          manager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          python3 - "$manager" <<'PY'
+          import subprocess, sys
+          subprocess.run([sys.argv[1], '--licenses'], input='y\n' * 100,
+                         text=True, check=True, stdout=subprocess.DEVNULL)
+          PY
+          "$manager" 'platforms;android-36' 'build-tools;36.0.0' 'platform-tools'
+      - name: Verify pinned Gradle wrapper
+        working-directory: Android
+        shell: bash
+        run: |
+          printf '%s  %s\n' '81a82aaea5abcc8ff68b3dfcb58b3c3c429378efd98e7433460610fecd7ae45f' 'gradle/wrapper/gradle-wrapper.jar' | sha256sum --check
+      - name: Run JVM tests, Android lint, and build APK
+        working-directory: Android
+        shell: bash
+        run: bash ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Validate and package installable debug APK
+        working-directory: Android
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/iPlex.Android.Preview.apk
+          mkdir -p app/build/outputs/device-tests
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk app/build/outputs/device-tests/iPlex.Android.Tests.apk
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, re, subprocess, xml.etree.ElementTree as ET, zipfile
+          root = pathlib.Path.cwd()
+          apk = root / 'dist/iPlex.Android.Preview.apk'
+          test_apk = root / 'app/build/outputs/device-tests/iPlex.Android.Tests.apk'
+          sdk = pathlib.Path(os.environ['ANDROID_HOME'])
+          analyzer = sdk / 'cmdline-tools/latest/bin/apkanalyzer'
+          tools = sdk / 'build-tools/36.0.0'
+          xml = subprocess.check_output([str(analyzer), 'manifest', 'print', str(apk)], text=True)
+          (root / 'app/build/reports/packaged-manifest.xml').write_text(xml)
+          manifest = ET.fromstring(xml)
+          android = '{http://schemas.android.com/apk/res/android}'
+          assert manifest.attrib['package'] == 'net.bentley734.iplex.preview'
+          assert manifest.attrib[android + 'versionName'] == '0.1.60-android-preview'
+          assert manifest.attrib[android + 'versionCode'] == '160001'
+          sdk_version = manifest.find('uses-sdk')
+          assert sdk_version.attrib[android + 'minSdkVersion'] == '26'
+          assert sdk_version.attrib[android + 'targetSdkVersion'] == '36'
+          app = manifest.find('application')
+          assert app.attrib[android + 'debuggable'] == 'true'
+          assert app.attrib[android + 'allowBackup'] == 'false'
+          assert app.attrib[android + 'usesCleartextTraffic'] == 'false'
+          permissions = {item.attrib[android + 'name'] for item in manifest.findall('uses-permission')}
+          required = {'android.permission.INTERNET', 'android.permission.WAKE_LOCK',
+                      'android.permission.FOREGROUND_SERVICE', 'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK'}
+          assert required <= permissions
+          assert not any('STORAGE' in permission or 'READ_MEDIA' in permission for permission in permissions)
+          services = {item.attrib[android + 'name']: item for item in app.findall('service')}
+          playback = next(item for name, item in services.items() if name.endswith('.PlaybackService'))
+          service_type = playback.attrib[android + 'foregroundServiceType']
+          # The compiled manifest stores this enum as the ServiceInfo bitmask.
+          assert service_type == 'mediaPlayback' or int(service_type, 0) == 2, service_type
+          assert playback.attrib[android + 'exported'] == 'false'
+          signature = subprocess.check_output([str(tools / 'apksigner'), 'verify', '--verbose', '--print-certs', str(apk)], text=True)
+          assert 'CN=Android Debug' in signature, 'APK must use the Android development signing certificate'
+          certificate = re.search(r'Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]+)', signature)
+          assert certificate
+          test_manifest = ET.fromstring(subprocess.check_output([str(analyzer), 'manifest', 'print', str(test_apk)], text=True))
+          assert test_manifest.attrib['package'] == 'net.bentley734.iplex.preview.test'
+          instrumentation = test_manifest.find('instrumentation')
+          assert instrumentation.attrib[android + 'targetPackage'] == 'net.bentley734.iplex.preview'
+          assert instrumentation.attrib[android + 'name'] == 'androidx.test.runner.AndroidJUnitRunner'
+          test_signature = subprocess.check_output([str(tools / 'apksigner'), 'verify', '--print-certs', str(test_apk)], text=True)
+          test_certificate = re.search(r'Signer #1 certificate SHA-256 digest: ([0-9a-fA-F]+)', test_signature)
+          assert test_certificate and test_certificate.group(1).lower() == certificate.group(1).lower()
+          subprocess.run([str(tools / 'zipalign'), '-c', '-P', '16', '4', str(apk)], check=True)
+          with zipfile.ZipFile(apk) as package:
+              assert package.testzip() is None
+              assert 'classes.dex' in package.namelist()
+              catalog = json.loads(package.read('assets/catalog.json'))
+              assert catalog.get('shows'), 'Tool Drive catalog was not packaged'
+              assert package.read('assets/catalog.json') == (root.parent / 'ToolDrive/Mobile/ToolDrive/catalog.json').read_bytes()
+          digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+          validation = {
+              'platform': 'Android', 'preview': True,
+              'application_id': manifest.attrib['package'],
+              'version_name': manifest.attrib[android + 'versionName'],
+              'version_code': int(manifest.attrib[android + 'versionCode']),
+              'min_sdk': 26, 'target_sdk': 36,
+              'source_commit': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+              'artifact': apk.name, 'artifact_sha256': digest, 'artifact_bytes': apk.stat().st_size,
+              'test_artifact': test_apk.name, 'test_artifact_sha256': hashlib.sha256(test_apk.read_bytes()).hexdigest(),
+              'test_artifact_bytes': test_apk.stat().st_size,
+              'debug_signature_verified': True,
+              'certificate_sha256': certificate.group(1).lower(),
+              'permissions': sorted(permissions), 'catalog_source_verified': True,
+              'jvm_tests': 'passed', 'lint': 'passed',
+          }
+          (root / 'dist/iPlex.Android.validation.json').write_text(json.dumps(validation, indent=2) + '\n')
+          (root / 'dist/SHA256SUMS').write_text(digest + '  ' + apk.name + '\n')
+          print(json.dumps(validation, indent=2))
+          PY
+      - name: Upload Android preview APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: iPlex-Android-Preview
+          path: Android/dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Keep test and lint reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Android-check-reports
+          path: |
+            Android/app/build/reports/
+            Android/app/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload matching device test APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: iPlex-Android-Device-Tests
+          path: Android/app/build/outputs/device-tests/iPlex.Android.Tests.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  smoke:
+    name: Smoke test on ${{ matrix.device }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: phone
+            profile: pixel_6
+          - device: tablet
+            profile: pixel_tablet
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Set up JDK 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Download verified preview APK
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: iPlex-Android-Preview
+          path: Android/build/device-input
+      - name: Download matching device test APK
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: iPlex-Android-Device-Tests
+          path: Android/build/device-input
+      - name: Verify exact APK bytes and source commit
+        working-directory: Android
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib, subprocess
+          inputs = pathlib.Path('build/device-input')
+          metadata = json.loads((inputs / 'iPlex.Android.validation.json').read_text())
+          assert metadata['source_commit'] == subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          assert metadata['application_id'] == 'net.bentley734.iplex.preview'
+          for name_key, hash_key, size_key in [('artifact', 'artifact_sha256', 'artifact_bytes'),
+                                                ('test_artifact', 'test_artifact_sha256', 'test_artifact_bytes')]:
+              name = metadata[name_key]
+              assert pathlib.PurePath(name).name == name
+              path = inputs / name
+              assert path.stat().st_size == metadata[size_key]
+              assert hashlib.sha256(path.read_bytes()).hexdigest() == metadata[hash_key]
+          print('Device tests will install the exact validated preview and test APK bytes from this source commit.')
+          PY
+      - name: Enable Android emulator KVM acceleration
+        shell: bash
+        run: |
+          test -c /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Prepare device test and screenshot collection
+        shell: bash
+        run: |
+          mkdir -p Android/build
+          cat > Android/build/run-smoke-tests.sh <<'BASH'
+          #!/bin/bash
+          set -uo pipefail
+          status=0
+          mkdir -p build/reports/smoke-screenshots
+          adb install -r build/device-input/iPlex.Android.Preview.apk || status=$?
+          if [[ "$status" == 0 ]]; then adb install -r -t build/device-input/iPlex.Android.Tests.apk || status=$?; fi
+          if [[ "$status" == 0 ]]; then
+            adb shell am instrument -w -r net.bentley734.iplex.preview.test/androidx.test.runner.AndroidJUnitRunner 2>&1 | tee build/reports/smoke-instrumentation.log || status=$?
+          fi
+          adb logcat -d -v threadtime > build/reports/smoke-logcat.txt || true
+          adb pull /sdcard/Download/iplex-smoke-screenshots/. build/reports/smoke-screenshots/ || true
+          if [[ "$status" != 0 ]]; then exit "$status"; fi
+          python3 - <<'PY'
+          import pathlib, re
+          log = pathlib.Path('build/reports/smoke-instrumentation.log').read_text()
+          assert re.search(r'^OK \(4 tests\)\s*$', log, re.MULTILINE), 'Expected all four device tests to pass.'
+          assert not re.search(r'FAILURES|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED|Process crashed|FATAL EXCEPTION|shortMsg=', log, re.IGNORECASE), 'Instrumentation reported a failure or crash.'
+          print('All four device tests passed on the exact preview APK bytes.')
+          PY
+          BASH
+      - name: Run Android 15 device smoke tests
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: ${{ matrix.profile }}
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader -noaudio -no-boot-anim -camera-back none -no-snapshot
+          script: cd Android && bash build/run-smoke-tests.sh
+      - name: Keep device screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Android-${{ matrix.device }}-screenshots
+          path: |
+            Android/build/reports/smoke-screenshots/**/*.png
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Keep device test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Android-${{ matrix.device }}-smoke-reports
+          path: |
+            Android/build/reports/
+          if-no-files-found: ignore
+          retention-days: 7
