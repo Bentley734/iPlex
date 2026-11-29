@@ -66,6 +66,9 @@ or modify GitHub releases.
 After the build passes, separate Android 15 emulator jobs run the Compose
 instrumentation tests on a Pixel 6 phone and Pixel Tablet profile. These tests
 use KVM acceleration on the Linux CI runner and do not require Plex credentials.
+They also resolve a public Tool Drive recording and check actual Media3 playback,
+pause/resume, seeking, and continued playback with the activity in the background.
+That bounded live playback check requires the public Tool Drive service to be reachable.
 
 Plex credentials stay in native application storage, and backups are disabled.
 The app requests no storage permission and allows HTTPS connections only.
