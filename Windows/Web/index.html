@@ -72,6 +72,12 @@
       <img src="prismatic-note.png" alt="" width="74" height="74">
       <h1 id="welcome-title">Connect to Plex</h1>
       <p id="connection-status" role="status">Browse and play music from your Plex server.</p>
+      <div id="plex-link" class="plex-link" hidden>
+        <p>Go to <b>plex.tv/link</b> on your phone or computer and enter this code.</p>
+        <div id="plex-link-code" class="plex-link-code" aria-label="Plex link code" role="status"></div>
+        <button id="open-plex-link" type="button">Open plex.tv/link</button>
+        <button id="new-plex-code" type="button">Get a New Code</button>
+      </div>
       <button class="primary" id="connect">Connect Plex</button>
       <button id="open-plex-settings" type="button" hidden>Open Plex Settings</button>
       <button id="refresh-plex" type="button" hidden>Refresh Plex Servers</button>
@@ -377,6 +383,12 @@
     <section id="connection">
       <h2>Plex Connection</h2>
       <button id="settings-connect" type="button" hidden>Connect Plex</button>
+      <div id="settings-plex-link" class="plex-link" hidden>
+        <p>Go to <b>plex.tv/link</b> on your phone or computer and enter this code.</p>
+        <div id="settings-plex-link-code" class="plex-link-code" aria-label="Plex link code" role="status"></div>
+        <button id="settings-open-plex-link" type="button">Open plex.tv/link</button>
+        <button id="settings-new-plex-code" type="button">Get a New Code</button>
+      </div>
       <button id="settings-cancel-plex" type="button" hidden>Cancel Plex Sign-in</button>
       <label id="server-label" class="plex-choice">Server<select id="server"></select></label>
       <label id="library-label" class="plex-choice">Music Library<select id="library"></select></label>

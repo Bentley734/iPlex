@@ -32,7 +32,7 @@ namespace MusicRoom
         Dictionary<string, string> plexPrefs;
         CancellationTokenSource plexJob;
         string account = "", selectedServer = "", selectedSection = "", plexMessage = "", phase = "",
-               clientID = "";
+               clientID = "", plexLinkCode = "";
         bool initialized, loadingSections;
         bool sessionOnly;
         const string PlexProduct = "iPlex";
@@ -145,7 +145,8 @@ namespace MusicRoom
             string videoServer = status != "connected" ? "" : selectedServer.Length != 0 ? selectedServer :
                 (waitingForVideo || phase == "error" ? Pref("server") : "");
             Send("macPlexState", new {
-                status, message, loadingLibraries = loadingSections, libraryMessage = "",
+                status, message, linkCode = status == "connecting" ? plexLinkCode : "",
+                loadingLibraries = loadingSections, libraryMessage = "",
                 refreshAvailable = status == "connected" && phase != "loading" && !loadingSections && selectedSection.Length == 0,
                 serverId = selectedServer, serverName = server != null ? server.Name : "",
                 libraryId = selectedSection,
@@ -188,23 +189,27 @@ namespace MusicRoom
         async Task Authorize(CancellationToken token)
         {
             phase = "connecting";
-            plexMessage = "Complete sign-in in your browser.";
+            plexLinkCode = "";
+            plexMessage = "Getting a Plex link code…";
             PlexState();
-            var pin = Map(await FetchPlex(HttpMethod.Post, new Uri("https://plex.tv/api/v2/pins?strong=true"),
+            var pin = Map(await FetchPlex(HttpMethod.Post, new Uri("https://plex.tv/api/v2/pins?strong=false"),
                                           null, token));
             long id = Num(pin, "id");
             string code = Str(pin, "code");
-            if (id <= 0 || !Regex.IsMatch(code, @"^[a-zA-Z0-9_-]{1,200}\z"))
+            if (id <= 0 || !Regex.IsMatch(code, @"^[a-zA-Z0-9]{4}\z"))
                 throw Problem("Plex returned an invalid sign-in code.");
-            OpenSignIn("https://app.plex.tv/auth#?clientID=" + Uri.EscapeDataString(clientID) +
-                       "&code=" + Uri.EscapeDataString(code) +
-                       "&context%5Bdevice%5D%5Bproduct%5D=" + Uri.EscapeDataString(PlexProduct));
             long lifetime = Num(pin, "expiresIn");
+            if (Get(pin, "expiresIn") != null && lifetime <= 0)
+                throw Problem("The Plex link code expired. Choose Connect Plex to get a new code.");
+            plexLinkCode = code;
+            plexMessage = "Enter this code at plex.tv/link. iPlex connects automatically after approval.";
+            PlexState();
             DateTime expires = DateTime.UtcNow.AddSeconds(lifetime > 0 ? Math.Min(lifetime, 900) : 300);
             var address = new Uri("https://plex.tv/api/v2/pins/" + id.ToString(CultureInfo.InvariantCulture));
             while (DateTime.UtcNow < expires)
             {
-                await Task.Delay(2000, token);
+                await Task.Delay(1000, token);
+                if (DateTime.UtcNow >= expires) break;
                 Dictionary<string, object> result;
                 try
                 {
@@ -219,6 +224,7 @@ namespace MusicRoom
                 }
                 catch (HttpRequestException)
                 {
+                    token.ThrowIfCancellationRequested();
                     plexMessage = "Could not check the Plex link. Retrying…";
                     PlexState();
                     continue;
@@ -235,7 +241,7 @@ namespace MusicRoom
                 if (String.IsNullOrEmpty(secret))
                 {
                     if (Get(result, "expiresIn") != null && Num(result, "expiresIn") <= 0) break;
-                    plexMessage = "Finish linking in your browser. iPlex checks for approval automatically.";
+                    plexMessage = "Waiting for approval at plex.tv/link…";
                     PlexState();
                     continue;
                 }
@@ -254,10 +260,11 @@ namespace MusicRoom
                     sessionOnly = true;
                 }
                 account = secret;
+                plexLinkCode = "";
                 await LoadServers(token);
                 return;
             }
-            throw Problem("The Plex sign-in request expired. Choose Connect to retry.");
+            throw Problem("The Plex link code expired. Choose Connect Plex to get a new code.");
         }
         static Uri SecureBase(string raw)
         {
@@ -1073,9 +1080,20 @@ namespace MusicRoom
             if (action == "cancel")
             {
                 if (plexJob != null) plexJob.Cancel();
+                plexLinkCode = "";
                 phase = "";
                 plexMessage = "Plex sign-in canceled.";
                 PlexState();
+                return;
+            }
+            if (action == "openPlexLink")
+            {
+                try { OpenSignIn("https://plex.tv/link"); }
+                catch (System.ComponentModel.Win32Exception)
+                {
+                    plexMessage = "Open plex.tv/link on your phone or computer to enter the code.";
+                    PlexState();
+                }
                 return;
             }
             bool first = !initialized;
@@ -1178,7 +1196,7 @@ namespace MusicRoom
             }
             finally
             {
-                if (plexJob == job) plexJob = null;
+                if (plexJob == job) { plexJob = null; plexLinkCode = ""; }
                 job.Dispose();
             }
         }

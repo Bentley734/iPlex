@@ -203,23 +203,20 @@ final class LibraryModel: ObservableObject {
 
     func signIn() {
         perform {
-            #if os(tvOS)
-            let method = PlexSignInMethod.linkCode
-            #else
-            let method = PlexSignInMethod.browser
-            #endif
-            let session = try await self.request { self.service.beginConnection(method: method, completion: $0) }
+            let session = try await self.request { self.service.beginConnection(method: .linkCode, completion: $0) }
             try Task.checkCancellation()
             self.signInURL = session.authorizationURL
-            #if os(tvOS)
             self.linkCode = session.code
-            #else
-            MusicPlatform.openSignIn(session.authorizationURL)
-            #endif
-            defer { self.signInURL = nil; self.linkCode = nil }
+            defer {
+                if !Task.isCancelled {
+                    self.signInURL = nil
+                    self.linkCode = nil
+                }
+            }
             let deadline = Date().addingTimeInterval(TimeInterval(min(session.expiresIn, 900)))
             while Date() < deadline {
-                try await Task.sleep(for: .seconds(2))
+                try await Task.sleep(for: .seconds(1))
+                guard Date() < deadline else { throw PlexServiceError.expiredPIN }
                 let poll = try await self.request { self.service.pollConnection(pinID: session.pinID, completion: $0) }
                 try Task.checkCancellation()
                 if poll == .connected {
@@ -249,6 +246,8 @@ final class LibraryModel: ObservableObject {
 
     func cancel() {
         operation?.cancel()
+        signInURL = nil
+        linkCode = nil
         busy = false
         _ = service.cancelSearch()
     }

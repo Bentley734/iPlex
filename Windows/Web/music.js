@@ -672,6 +672,11 @@
     get('cover-library').textContent = state.serverId ? artworkCacheDescription : 'Choose a Plex server to cache artwork.';
     const connected = state.status === 'connected';
     const connecting = state.status === 'connecting';
+    const linkCode = connecting ? state.linkCode || '' : '';
+    for (const prefix of ['', 'settings-']) {
+      get(prefix + 'plex-link').hidden = !linkCode;
+      get(prefix + 'plex-link-code').textContent = linkCode;
+    }
     get('connect').hidden = connected || connecting;
     get('refresh-plex').hidden = !state.refreshAvailable;
     get('cancel').hidden = !connecting;
@@ -1265,6 +1270,8 @@
   get('now-seek').oninput = event => footerCommand({action:'seek', seconds:event.target.value});
   get('now-volume').oninput = event => footerCommand({action:'volume', value:event.target.value});
   get('settings-connect').onclick = get('connect').onclick = () => host({action:'connect'});
+  get('settings-new-plex-code').onclick = get('new-plex-code').onclick = () => host({action:'connect'});
+  get('settings-open-plex-link').onclick = get('open-plex-link').onclick = () => host({action:'openPlexLink'});
   get('settings-cancel-plex').onclick = () => get('cancel').click();
   get('refresh-plex').onclick = () => host({action:'servers'});
   const openSettings = () => {

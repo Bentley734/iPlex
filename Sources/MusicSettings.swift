@@ -6,6 +6,30 @@ import AppKit
 import UIKit
 #endif
 
+struct PlexLinkCodePrompt: View {
+    let code: String
+    let authorizationURL: URL?
+    var codeSize: CGFloat = 48
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("On your phone or computer, open plex.tv/link and enter this code.")
+            Text(code)
+                .font(.system(size: codeSize, weight: .bold, design: .monospaced))
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .accessibilityLabel("Link code " + code.map(String.init).joined(separator: " "))
+                #if !os(tvOS)
+                .textSelection(.enabled)
+                #endif
+            #if !os(tvOS)
+            if let authorizationURL { Link("Open plex.tv/link", destination: authorizationURL) }
+            #endif
+            ProgressView("Waiting for Plex to link…")
+        }
+    }
+}
+
 enum LiquidGlassColor {
     static let textKey = "LiquidGlassTextColor"
     static let accentKey = "LiquidGlassAccentColor"
@@ -564,17 +588,11 @@ struct MusicSettings: View {
             Text("Plex Connection").font(.headline)
             if !library.connected {
                 if library.busy {
-                    #if os(tvOS)
                     if let code = library.linkCode {
-                        Text("On your phone or computer, go to plex.tv/link and enter this code.")
-                        Text(code).font(.title.monospaced())
+                        PlexLinkCodePrompt(code: code, authorizationURL: library.signInURL, codeSize: 32)
                     } else {
                         ProgressView("Connecting…")
                     }
-                    #else
-                    ProgressView("Connecting…")
-                    if let url = library.signInURL { Link("Reopen Plex sign-in", destination: url) }
-                    #endif
                     Button("Cancel", action: library.cancel)
                 } else {
                     Button("Connect Plex", action: library.signIn)

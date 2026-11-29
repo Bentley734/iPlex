@@ -351,14 +351,9 @@ private struct MusicLibraryScreen: View {
             if let message = library.message { Text(message).foregroundStyle(.secondary) }
             if library.busy {
                 if let code = library.linkCode {
-                    Text("On your phone or computer, go to plex.tv/link and enter this code.")
-                    Text(code).font(.system(size: 60, weight: .bold, design: .monospaced))
-                        .accessibilityLabel("Link code " + code.map(String.init).joined(separator: " "))
+                    PlexLinkCodePrompt(code: code, authorizationURL: library.signInURL, codeSize: 60)
                 } else {
-                    ProgressView(library.signInURL == nil ? "Connecting…" : "Waiting for Plex sign-in…")
-                    #if os(iOS)
-                    if let url = library.signInURL { Link("Reopen Plex sign-in", destination: url) }
-                    #endif
+                    ProgressView("Connecting…")
                 }
                 Button("Cancel", action: library.cancel)
             } else if library.connected {
