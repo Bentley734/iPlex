@@ -54,7 +54,7 @@ compilation. The catalog is not duplicated in this source tree.
 
 The **Android development builds** workflow runs on Android pull requests,
 Android changes pushed to `main`, and manual dispatch. It runs JVM tests,
-Android lint, and builds a debug APK. Before uploading, it verifies the package
+Android lint, and builds the application and instrumentation APKs. Before uploading, it verifies the package
 identity and version, SDK levels, permissions, disabled backups and cleartext
 traffic, development signature, archive integrity, and bundled catalog source.
 
@@ -65,7 +65,9 @@ or modify GitHub releases.
 
 After the build passes, separate Android 15 emulator jobs run the Compose
 instrumentation tests on a Pixel 6 phone and Pixel Tablet profile. These tests
-use KVM acceleration on the Linux CI runner and do not require Plex credentials.
+install the exact verified application APK from the build job, alongside its
+matching test APK. They use KVM acceleration on the Linux CI runner and do not
+require Plex credentials.
 They also resolve a public Tool Drive recording and check actual Media3 playback,
 pause/resume, seeking, and continued playback with the activity in the background.
 That bounded live playback check requires the public Tool Drive service to be reachable.
