@@ -3,7 +3,7 @@ name: Android development builds
 on:
   workflow_dispatch:
   push:
-    branches: ['codex/android', 'codex/android-*', 'codex/android/**']
+    branches: ['main']
     paths:
       - 'Android/**'
       - 'ToolDrive/Mobile/ToolDrive/catalog.json'

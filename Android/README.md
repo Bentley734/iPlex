@@ -47,7 +47,7 @@ compilation. The catalog is not duplicated in this source tree.
 ## GitHub development builds
 
 The **Android development builds** workflow runs on Android pull requests,
-pushes to `codex/android` branches, and manual dispatch. It runs JVM tests,
+Android changes pushed to `main`, and manual dispatch. It runs JVM tests,
 Android lint, and builds a debug APK. Before uploading, it verifies the package
 identity and version, SDK levels, permissions, disabled backups and cleartext
 traffic, development signature, archive integrity, and bundled catalog source.

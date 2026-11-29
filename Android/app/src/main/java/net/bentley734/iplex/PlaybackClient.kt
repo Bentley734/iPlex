@@ -70,7 +70,21 @@ class PlaybackClient(context: Context) {
         }
     }
 
-    fun toggle() = command { if (it.playWhenReady) it.pause() else it.play() }
+    fun toggle() = command { player ->
+        when {
+            player.mediaItemCount == 0 -> Unit
+            player.playerError != null || player.playbackState == Player.STATE_IDLE -> {
+                player.prepare()
+                player.play()
+            }
+            player.playbackState == Player.STATE_ENDED -> {
+                player.seekToDefaultPosition()
+                player.play()
+            }
+            player.playWhenReady -> player.pause()
+            else -> player.play()
+        }
+    }
     fun next() = command { if (it.hasNextMediaItem()) it.seekToNextMediaItem() }
     fun previous() = command { it.seekToPrevious() }
     fun seekTo(ms: Long) = command { player ->

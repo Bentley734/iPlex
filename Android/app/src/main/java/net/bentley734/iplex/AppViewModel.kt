@@ -160,8 +160,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val parent = snapshot.path.lastOrNull()
         val page = if (parent == null) repository.browse(library, snapshot.kind, start, snapshot.query)
             else repository.children(parent, start)
-        mutableState.update { it.copy(items = (if (append) it.items else emptyList()) + page.items,
-            total = page.total, nextStart = page.nextStart, hasMore = page.hasMore) }
+        mutableState.update {
+            // A library can change between pages. Keep grid keys unique while
+            // retaining intentional repeated track entries in playlists.
+            val seen = hashSetOf<String>()
+            val merged = ((if (append) it.items else emptyList()) + page.items).filter { item ->
+                item.type == "track" || seen.add("${item.type}:${item.id}")
+            }
+            it.copy(items = merged, total = page.total, nextStart = page.nextStart, hasMore = page.hasMore)
+        }
     }
 
     fun preparePlayback(item: LibraryItem, ready: (List<PlayableTrack>, Int) -> Unit) {
