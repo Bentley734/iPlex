@@ -96,6 +96,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-Windows
+          overwrite: true
           path: |
             source/dist/*.zip
             source/dist/*.json
@@ -144,6 +145,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-${{ matrix.platform }}
+          overwrite: true
           path: |
             source/dist/*.zip
             source/dist/*.ipa
@@ -157,6 +159,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: diagnostics-${{ matrix.platform }}
+          overwrite: true
           path: source/build/apple-release/**/*.log
           if-no-files-found: ignore
           retention-days: 7
@@ -203,6 +206,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-complete
+          overwrite: true
           path: release-assets/*
           if-no-files-found: error
           compression-level: 0
