@@ -1,0 +1,66 @@
+name: Build Apple release packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Release tag or commit to build
+        required: true
+        default: v0.1.58
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    runs-on: macos-15
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macOS, iOS, tvOS]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - name: Check out build tooling
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: build-tools
+          persist-credentials: false
+      - name: Check out release source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.source_ref }}
+          path: source
+          persist-credentials: false
+      - name: Show build environment
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
+          git -C source rev-parse HEAD
+      - name: Build and verify package
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/source/build/apple-release"
+          bash build-tools/scripts/build-apple-release.sh "${{ matrix.platform }}" "$GITHUB_WORKSPACE/source" 2>&1 | tee "$GITHUB_WORKSPACE/source/build/apple-release/${{ matrix.platform }}.log"
+      - name: Upload verified package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: iPlex-${{ matrix.platform }}
+          path: |
+            source/dist/*.zip
+            source/dist/*.ipa
+            source/dist/*.json
+            source/dist/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Upload build diagnostics
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: diagnostics-${{ matrix.platform }}
+          path: source/build/apple-release/**/*.log
+          if-no-files-found: ignore
+          retention-days: 7
