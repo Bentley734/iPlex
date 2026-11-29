@@ -2,7 +2,7 @@
 .SYNOPSIS
 Build iPlex on Windows with verified, unchanged playback runtimes from v0.1.57.
 .DESCRIPTION
-Run in Windows PowerShell 5.1. Download the official v0.1.57 iPlex.Windows.zip
+Run in Windows PowerShell 5.1 with Python 3 on PATH. Download the official v0.1.57 iPlex.Windows.zip
 release separately, then pass its path with -UpstreamArchive. Its pinned SHA-256
 is checked before any resource is reused. Application code and Web files always
 come from the current checkout; the fixed dark app icon comes from Assets.
@@ -128,38 +128,71 @@ foreach ($resourceName in $resourceNames) {
 
 $darkPng = Join-Path $sourceRoot 'Assets\prismatic-note-dark.png'
 $darkIcon = Join-Path $stage 'prismatic-note-dark.ico'
+$mainAssets = [ordered]@{}
+foreach ($name in @('prismatic-note-dark.png', 'wordmark.png', 'music-wordmarks.png')) {
+    $mainAssets[$name] = Join-Path $sourceRoot ('Assets\' + $name)
+}
+foreach ($file in Get-ChildItem -LiteralPath (Join-Path $sourceRoot 'Assets\HeaderMarks') -Filter '*.png' -File | Sort-Object Name) {
+    $mainAssets['HeaderMarks/' + $file.Name] = $file.FullName
+}
+foreach ($file in Get-ChildItem -LiteralPath (Join-Path $sourceRoot 'Assets\GlassBackgrounds') -Filter '*.jpg' -File | Sort-Object Name) {
+    $mainAssets['GlassBackgrounds/' + $file.Name] = $file.FullName
+}
+$toolDriveRoot = Join-Path $sourceRoot 'ToolDrive\Windows\Resources'
+$toolDriveFiles = @(Get-ChildItem -LiteralPath $toolDriveRoot -File -Recurse | Sort-Object FullName)
+$integration = Join-Path $sourceRoot 'ToolDrive\Desktop\integrate.py'
+$integratedIndex = Join-Path $stage 'ToolDrive.index.html'
+$toolDriveSite = Join-Path $stage 'Desktop.ToolDrive.site.current.zip'
+$catalog = Join-Path $toolDriveRoot 'catalog.json'
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $sourceRoot 'Windows') -Filter '*.cs' -File | Sort-Object Name)
 $sources += @(Get-ChildItem -LiteralPath (Join-Path $sourceRoot 'ToolDrive\Windows') -Filter '*.cs' -File | Sort-Object Name)
 $sourceInputs = @($sources) + @(Get-ChildItem -LiteralPath (Join-Path $sourceRoot 'Windows\Web') -File | Where-Object { $_.Extension.ToLowerInvariant() -in '.js', '.html', '.css' })
-$sourceInputs += Get-Item -LiteralPath $darkPng, $PSCommandPath
+$sourceInputs += @(Get-Item -LiteralPath @($mainAssets.Values)) + $toolDriveFiles
+$sourceInputs += Get-Item -LiteralPath $integration, (Join-Path $sourceRoot 'ToolDrive\Desktop\archive.css'), (Join-Path $sourceRoot 'ToolDrive\Desktop\archive.js'), $PSCommandPath
+$sourceInputs = @($sourceInputs | Sort-Object FullName -Unique)
 $sourceHashes = [ordered]@{}
 foreach ($file in $sourceInputs | Sort-Object FullName) {
     $sourceHashes[$file.FullName.Substring($sourceRoot.Length + 1).Replace('\', '/')] = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash.ToLowerInvariant()
 }
 New-AppIcon $darkPng $darkIcon
 $updatedSite = Join-Path $stage 'Desktop.site.current.zip'
-$original = [IO.Compression.ZipFile]::OpenRead((Join-Path $resources 'Desktop.site.zip'))
+$siteStream = [IO.File]::Create($updatedSite)
 try {
-    $siteStream = [IO.File]::Create($updatedSite)
+    $updated = [IO.Compression.ZipArchive]::new($siteStream, [IO.Compression.ZipArchiveMode]::Create, $true)
     try {
-        $updated = [IO.Compression.ZipArchive]::new($siteStream, [IO.Compression.ZipArchiveMode]::Create, $true)
-        try {
-            foreach ($entry in $original.Entries) {
-                $extension = [IO.Path]::GetExtension($entry.FullName).ToLowerInvariant()
-                if ($extension -notin '.js', '.html', '.css', '.ico' -and $entry.FullName -notin 'prismatic-note.png', 'prismatic-note-dark.png') {
-                    Copy-ZipEntry $entry $updated
-                }
+        foreach ($file in Get-ChildItem -LiteralPath (Join-Path $sourceRoot 'Windows\Web') -File | Sort-Object Name) {
+            if ($file.Extension.ToLowerInvariant() -in '.js', '.html', '.css') {
+                $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($updated, $file.FullName, $file.Name, [IO.Compression.CompressionLevel]::Optimal)
             }
-            foreach ($file in Get-ChildItem -LiteralPath (Join-Path $sourceRoot 'Windows\Web') -File | Sort-Object Name) {
-                if ($file.Extension.ToLowerInvariant() -in '.js', '.html', '.css') {
-                    $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($updated, $file.FullName, $file.Name, [IO.Compression.CompressionLevel]::Optimal)
-                }
-            }
-            $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($updated, $darkIcon, 'prismatic-note-dark.ico', [IO.Compression.CompressionLevel]::Optimal)
-            $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($updated, $darkPng, 'prismatic-note-dark.png', [IO.Compression.CompressionLevel]::Optimal)
-        } finally { $updated.Dispose() }
-    } finally { $siteStream.Dispose() }
-} finally { $original.Dispose() }
+        }
+        foreach ($asset in $mainAssets.GetEnumerator()) {
+            $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($updated, $asset.Value, $asset.Key, [IO.Compression.CompressionLevel]::Optimal)
+        }
+        $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($updated, $darkIcon, 'prismatic-note-dark.ico', [IO.Compression.CompressionLevel]::Optimal)
+    } finally { $updated.Dispose() }
+} finally { $siteStream.Dispose() }
+
+# The catalog UI, integration scripts, and catalog data are application source,
+# not playback dependencies. Build all three app resources from this checkout.
+Copy-Item -LiteralPath (Join-Path $toolDriveRoot 'index.html') -Destination $integratedIndex -Force
+& python.exe $integration $integratedIndex
+if ($LASTEXITCODE -ne 0) { throw ('Tool Drive integration failed: ' + $LASTEXITCODE) }
+$toolDriveStream = [IO.File]::Create($toolDriveSite)
+try {
+    $updated = [IO.Compression.ZipArchive]::new($toolDriveStream, [IO.Compression.ZipArchiveMode]::Create, $true)
+    try {
+        foreach ($file in $toolDriveFiles) {
+            $name = $file.FullName.Substring($toolDriveRoot.Length + 1).Replace('\', '/')
+            $inputPath = if ($name -eq 'index.html') { $integratedIndex } else { $file.FullName }
+            $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($updated, $inputPath, $name, [IO.Compression.CompressionLevel]::Optimal)
+        }
+    } finally { $updated.Dispose() }
+} finally { $toolDriveStream.Dispose() }
+$applicationResources = @{
+    'Desktop.site.zip' = $updatedSite
+    'Desktop.ToolDrive.site.zip' = $toolDriveSite
+    'Desktop.ToolDrive.catalog.json' = $catalog
+}
 
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $compiler = Join-Path $framework 'csc.exe'
@@ -173,7 +206,7 @@ foreach ($reference in 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView
 }
 $resourceHashes = [ordered]@{}
 foreach ($resourceName in $resourceNames) {
-    $resourcePath = if ($resourceName -eq 'Desktop.site.zip') { $updatedSite } else { Join-Path $resources $resourceName }
+    $resourcePath = if ($applicationResources.ContainsKey($resourceName)) { $applicationResources[$resourceName] } else { Join-Path $resources $resourceName }
     $compilerArgs += '/resource:' + $resourcePath + ',' + $resourceName
     $resourceHashes[$resourceName] = (Get-FileHash -Algorithm SHA256 -LiteralPath $resourcePath).Hash.ToLowerInvariant()
 }
