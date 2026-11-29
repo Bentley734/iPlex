@@ -35,8 +35,8 @@ if [[ "$platform" == macOS ]]; then
     codesign --verify --deep --strict "$app"
     codesign -dv --verbose=4 "$app" 2>&1 | tee "$work/signature.txt"
     grep -q '^Signature=adhoc$' "$work/signature.txt"
-    lipo -verify_arch arm64 x86_64 "$executable"
-    lipo -verify_arch arm64 x86_64 "$app/Contents/Frameworks/libVLCKit.dylib"
+    lipo "$executable" -verify_arch arm64 x86_64
+    lipo "$app/Contents/Frameworks/libVLCKit.dylib" -verify_arch arm64 x86_64
     file "$executable" "$app/Contents/Frameworks/libVLCKit.dylib"
     # Existing iPlex updaters reject symlinks; no resource forks or AppleDouble.
     python3 - "$app" <<'PY'
@@ -98,7 +98,7 @@ for p in app.rglob('embedded.mobileprovision'):
     p.unlink()
 PY
     /usr/bin/xattr -cr "$app"
-    lipo -verify_arch arm64 "$executable"
+    lipo "$executable" -verify_arch arm64
     file "$executable"
     artifact="$project/dist/iPlex.$platform.Unsigned.ipa"
     rm -f "$artifact"
@@ -170,7 +170,7 @@ with zipfile.ZipFile(artifact) as archive:
     assert archive.testzip() is None, 'Archive CRC verification failed'
 result = {
     'platform': platform, 'version': version, 'build': build, 'bundle_identifier': bundle_id,
-    'source_commit': commit, 'source_tag': 'v' + version, 'tooling_script_sha256': digest(tooling),
+    'source_commit': commit, 'release_tag': 'v' + version, 'tooling_script_sha256': digest(tooling),
     'dependency_fetch_script_sha256': digest(root / 'fetch-video-dependencies.sh'),
     'xcode': run('xcodebuild', '-version'), 'signing': signing, 'binaries': binaries,
     'artifact': artifact.name, 'artifact_sha256': digest(artifact), 'artifact_bytes': artifact.stat().st_size,
@@ -187,6 +187,6 @@ if [[ "$platform" == macOS ]]; then
     mkdir -p "$work/archive-check"
     ditto -x -k "$artifact" "$work/archive-check"
     codesign --verify --deep --strict "$work/archive-check/iPlex.app"
-    lipo -verify_arch arm64 x86_64 "$work/archive-check/iPlex.app/Contents/MacOS/iPlex"
+    lipo "$work/archive-check/iPlex.app/Contents/MacOS/iPlex" -verify_arch arm64 x86_64
 fi
 echo "Verified release artifact: $artifact"
