@@ -1,0 +1,220 @@
+name: Release all platforms
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable version tag, such as v0.1.59
+        required: true
+        type: string
+      source_ref:
+        description: Source branch or commit when the tag does not yet exist
+        required: true
+        default: main
+        type: string
+      publish:
+        description: Publish after all builds pass (leave unchecked for a dry run)
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iplex-release-${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolve release source
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+      commit: ${{ steps.release.outputs.commit }}
+      build_number: ${{ steps.release.outputs.build_number }}
+      publish: ${{ steps.release.outputs.publish }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Test release tooling
+        run: python -m unittest discover -s scripts/tests -v
+      - name: Resolve immutable source and release version
+        id: release
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+          SOURCE_REF: ${{ inputs.source_ref || github.sha }}
+          PUBLISH: ${{ github.event_name == 'push' || inputs.publish }}
+        run: |
+          required=()
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then required=(--require-tag); fi
+          python scripts/prepare-release.py resolve --root . --tag "$RELEASE_TAG" --source-ref "$SOURCE_REF" --build-number "$((GITHUB_RUN_NUMBER + 59))" --github-output "${required[@]}"
+          printf 'publish=%s\n' "$PUBLISH" >> "$GITHUB_OUTPUT"
+
+  windows:
+    name: Build Windows
+    needs: resolve
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - name: Check out build tooling
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: build-tools
+          persist-credentials: false
+      - name: Check out release source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Prepare common version metadata
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+          BUILD_NUMBER: ${{ needs.resolve.outputs.build_number }}
+        run: |
+          python build-tools/scripts/prepare-release.py prepare --root source --tag $env:RELEASE_TAG --build-number $env:BUILD_NUMBER --manifest source/dist/iPlex.Windows.preparation.json
+          if ($LASTEXITCODE -ne 0) { throw 'Release metadata preparation failed.' }
+      - name: Build and verify Windows
+        shell: powershell
+        run: '& .\build-tools\scripts\build-windows-release.ps1 -SourceRoot .\source'
+      - name: Upload verified Windows package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-Windows
+          path: |
+            source/dist/*.zip
+            source/dist/*.json
+            source/dist/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+  apple:
+    name: Build ${{ matrix.platform }}
+    needs: resolve
+    runs-on: macos-15
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [macOS, iOS, tvOS]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - name: Check out build tooling
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: build-tools
+          persist-credentials: false
+      - name: Check out release source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          path: source
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Prepare common version metadata
+        env:
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+          BUILD_NUMBER: ${{ needs.resolve.outputs.build_number }}
+        run: python build-tools/scripts/prepare-release.py prepare --root source --tag "$RELEASE_TAG" --build-number "$BUILD_NUMBER" --manifest "source/dist/iPlex.${{ matrix.platform }}.preparation.json"
+      - name: Build and verify Apple package
+        shell: bash
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/source/build/apple-release"
+          bash build-tools/scripts/build-apple-release.sh "${{ matrix.platform }}" "$GITHUB_WORKSPACE/source" 2>&1 | tee "$GITHUB_WORKSPACE/source/build/apple-release/${{ matrix.platform }}.log"
+      - name: Upload verified Apple package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: |
+            source/dist/*.zip
+            source/dist/*.ipa
+            source/dist/*.json
+            source/dist/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Upload build diagnostics
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: diagnostics-${{ matrix.platform }}
+          path: source/build/apple-release/**/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    name: Verify all platforms and publish
+    needs: [resolve, windows, apple]
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: iplex-stable-publication
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Check out trusted release tooling
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Download all four verified packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+      - name: Validate every platform before publishing
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+          SOURCE_COMMIT: ${{ needs.resolve.outputs.commit }}
+        run: python scripts/publish-release.py --tag "$RELEASE_TAG" --source-commit "$SOURCE_COMMIT" --assets-dir release-assets --dry-run
+      - name: Publish complete release
+        if: needs.resolve.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+          SOURCE_COMMIT: ${{ needs.resolve.outputs.commit }}
+        run: python scripts/publish-release.py --tag "$RELEASE_TAG" --source-commit "$SOURCE_COMMIT" --assets-dir release-assets
+      - name: Keep complete release artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-complete
+          path: release-assets/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+      - name: Report release result
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+          PUBLISH: ${{ needs.resolve.outputs.publish }}
+        run: |
+          if [[ "$PUBLISH" == true ]]; then
+            printf 'Published [%s](https://github.com/%s/releases/tag/%s) with all four platforms.\n' "$RELEASE_TAG" "$GITHUB_REPOSITORY" "$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf 'Dry run passed for %s: all four platforms built and verified; no GitHub release was changed. Download the release-complete artifact for the packages.\n' "$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+          fi

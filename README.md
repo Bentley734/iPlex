@@ -22,7 +22,7 @@ To connect your Plex account, choose **Connect Plex** in iPlex. Go to [plex.tv/l
 - **iOS and tvOS** — Run `./fetch-video-dependencies.sh apple`, then open `MusicRoom.xcodeproj` in Xcode and select the `MusicRoom-iOS` or `MusicRoom-tvOS` scheme. Configure signing for your device. The checked-in project can be regenerated from `project.yml` with XcodeGen.
 - **Windows** — On macOS, run `./fetch-video-dependencies.sh windows` and `python3 Windows/build.py --help`. The build takes a C# compiler, .NET Framework 4.8 reference assemblies, the [WebView2 SDK 1.0.3537.50](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3537.50), and the decoder binaries built with `Windows/Codecs/build-decoders.sh`. Build dependencies and license details for the decoders are in [Windows/Codecs/ThirdParty.txt](Windows/Codecs/ThirdParty.txt).
 
-On Windows, use Windows PowerShell 5.1 to rebuild the current source with the unchanged playback runtimes from the official v0.1.57 Windows download:
+On Windows, use Windows PowerShell 5.1 with Python 3 on PATH to rebuild the current source with the unchanged playback runtimes from the official v0.1.57 Windows download:
 
 ```powershell
 powershell.exe -NoProfile -File Windows\build-from-release.ps1 -UpstreamArchive "C:\path\to\v0.1.57\iPlex.Windows.zip"
@@ -31,5 +31,24 @@ powershell.exe -NoProfile -File Windows\build-from-release.ps1 -UpstreamArchive 
 The script verifies the upstream archive's SHA-256, compiles the current C# and Web UI with the fixed dark icon, and writes the EXE, Windows ZIP, and build provenance to `dist`. Run `powershell.exe -NoProfile -File Windows\Tests\run-pin-checks.ps1` for the offline linking checks.
 
 The Windows player bundles [hls.js 1.7.4 Light](https://github.com/video-dev/hls.js/tree/v1.7.4) for the Plex compatibility stream. Its license is included in the Windows download.
+
+## Releases
+
+Push a stable version tag to run **Release all platforms** automatically:
+
+```shell
+git tag v0.1.59
+git push origin v0.1.59
+```
+
+The workflow builds Windows, universal macOS, iOS, and Apple TV from the same immutable commit. It derives application version metadata from the tag and gives all Apple packages the same advancing build number. Version files do not need a separate manual bump for this workflow.
+
+All four builds and package checks must pass before publication starts. The publisher verifies versions, source revisions, archives, and SHA-256 checksums, uploads every package to a draft release, verifies GitHub's uploaded digests, then publishes the complete release as latest. A failed platform leaves the release unpublished. Existing published downloads are never overwritten.
+
+For a test build, open **Actions → Release all platforms → Run workflow**, enter the intended version tag and source branch, and leave **Publish after all builds pass** unchecked. The dry run builds all four packages and saves a `release-complete` artifact without changing GitHub releases or tags. Check that option to publish from the manual workflow; an existing tag always selects its own commit, and a new tag is created for the selected source when publication completes.
+
+Use normal Git credentials to push one release tag at a time, or start the manual workflow. GitHub does not trigger tag-push workflows for tags created with a workflow's own `GITHUB_TOKEN`. Build artifacts are retained for 14 days, and failed jobs can be rerun. If uploaded draft assets differ from a rebuilt package, the publisher stops for inspection instead of replacing them.
+
+macOS releases remain ad hoc signed. iOS and Apple TV releases remain unsigned IPAs requiring signing before installation. The workflow does not require Apple signing credentials.
 
 The packages ship dynamically linked VideoLAN playback libraries. See [the license](Assets/VideoLAN-LICENSE.txt) and [the matching upstream source and build information](Assets/VideoLAN-SOURCE.txt).
