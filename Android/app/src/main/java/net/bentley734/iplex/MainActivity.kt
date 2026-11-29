@@ -94,9 +94,13 @@ fun IPlexTheme(appearance: AppearanceSettings, content: @Composable () -> Unit) 
     }.getOrDefault(fallback)
     val accent = color(appearance.accent, Color(0xFFABE3FF))
     val text = color(appearance.text, Color(0xFFF2F7FF))
-    CompositionLocalProvider(LocalOLED provides appearance.oled) {
+    CompositionLocalProvider(LocalOLED provides appearance.oled, LocalContentColor provides text) {
         MaterialTheme(colorScheme = darkColorScheme(
             primary = accent, onPrimary = Color(0xFF06121C), secondary = accent,
+            primaryContainer = if (appearance.oled) Color(0xFF1C2025) else Color(0xFF1D3F52),
+            onPrimaryContainer = text,
+            secondaryContainer = if (appearance.oled) Color(0xFF20252B) else Color(0xFF244058),
+            onSecondaryContainer = text,
             background = if (appearance.oled) Color.Black else Color(0xFF0A1427),
             surface = if (appearance.oled) Color(0xFF090A0C) else Color(0xFF14223A),
             surfaceVariant = if (appearance.oled) Color(0xFF121316) else Color(0xFF20324C),

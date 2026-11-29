@@ -48,10 +48,22 @@ class MediaPlaybackSmokeTest {
                 assertTrue("The real queue must support Next.", initial.canNext)
 
                 main { player.toggle() }
-                phase = "Pause"
-                val paused = await(player, "Pause") { !it.playing && !it.buffering }
+                phase = "Pause acknowledgement"
+                val firstPaused = await(player, phase) { !it.playing && !it.buffering }
+                // MediaController masks pause immediately, before the service's
+                // final position arrives. Allow two 500 ms client poll ticks,
+                // then measure a separate interval from that fresh baseline.
+                delay(1_000)
+                val paused = await(player, phase) { it.connected && !it.playing && !it.buffering }
+                phase = "Paused position stability"
                 delay(750)
-                assertTrue("Paused audio must stop advancing.", abs(player.state.value.positionMs - paused.positionMs) < 250)
+                val afterPause = player.state.value
+                val pauseDelta = afterPause.positionMs - paused.positionMs
+                assertTrue("Paused audio must stop advancing after acknowledgement " +
+                    "(initialMs=${firstPaused.positionMs}, baselineMs=${paused.positionMs}, " +
+                    "afterMs=${afterPause.positionMs}, deltaMs=$pauseDelta, connected=${afterPause.connected}, " +
+                    "playing=${afterPause.playing}, buffering=${afterPause.buffering}, hasError=${afterPause.error.isNotEmpty()}).",
+                    afterPause.connected && !afterPause.playing && !afterPause.buffering && afterPause.error.isEmpty() && abs(pauseDelta) < 250)
 
                 main { player.toggle() }
                 phase = "Resume"
