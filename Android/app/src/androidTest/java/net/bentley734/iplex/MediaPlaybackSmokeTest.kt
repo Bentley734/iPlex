@@ -24,7 +24,7 @@ import org.junit.runner.RunWith
 class MediaPlaybackSmokeTest {
     @get:Rule val activity = ActivityScenarioRule(MainActivity::class.java)
 
-    @Test fun publicRecordingPlaysSeeksAndContinuesInBackground() = runBlocking {
+    @Test fun publicRecordingPlaysSeeksAndContinuesInBackground(): Unit = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         var client: PlaybackClient? = null
