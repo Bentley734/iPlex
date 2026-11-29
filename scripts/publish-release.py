@@ -270,10 +270,28 @@ def require_newer_than_latest(tag, github):
             f"Refusing to move Latest backward or republish its version: {tag} must be newer than {latest_tag}.")
 
 
+def resolve_tag(tag, github):
+    # The ref endpoint returns 404 for an absent tag. The commits endpoint can
+    # return 422 for that case, which must not be mistaken for a generic absence.
+    ref = github.api(f"git/ref/tags/{tag}", missing_ok=True)
+    if ref is None:
+        return None
+    target = ref.get("object", {})
+    require(ref.get("ref") == f"refs/tags/{tag}" and target.get("type") in ("commit", "tag"),
+            "GitHub returned an invalid tag reference.")
+    # GitHub peels annotated tags, including chains of tag objects, to a commit.
+    commit = github.api(f"commits/tags/{tag}")
+    require(commit and re.fullmatch(r"[0-9a-f]{40}", commit.get("sha", "")),
+            "GitHub could not resolve the tag to a commit.")
+    require(target["type"] != "commit" or target.get("sha") == commit["sha"],
+            "Tag reference changed while its source commit was being resolved.")
+    return commit
+
+
 def publish(tag, source_commit, uploads, github):
     commit = github.api(f"commits/{source_commit}")
     require(commit and commit.get("sha") == source_commit, "GitHub could not verify the supplied source commit.")
-    tagged = github.api(f"commits/tags/{tag}", missing_ok=True)
+    tagged = resolve_tag(tag, github)
     require(tagged is None or tagged.get("sha") == source_commit, "Existing GitHub tag resolves to a different source commit.")
     release = github.api(f"releases/tags/{tag}", missing_ok=True)
     if release is None or release.get("draft"):
@@ -313,7 +331,7 @@ def publish(tag, source_commit, uploads, github):
         require(source and source.get("sha") == source_commit, "Source commit could not be reverified before publication.")
     if fresh_release.get("draft"):
         require_newer_than_latest(tag, github)
-    fresh_tag = github.api(f"commits/tags/{tag}", missing_ok=True)
+    fresh_tag = resolve_tag(tag, github)
     require((fresh_tag is not None and fresh_tag.get("sha") == source_commit)
             or (tagged is None and fresh_tag is None and fresh_release.get("draft") is True
                 and fresh_release.get("target_commitish") == source_commit),

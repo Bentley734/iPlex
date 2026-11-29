@@ -79,6 +79,7 @@ class FakeGh:
         self.tag_queries = 0
         self.change_tag_before_publish = False
         self.latest = None
+        self.tag_kind = "commit"
 
     def run(self, command, input=None, **kwargs):
         assert command[0] == "gh"
@@ -100,10 +101,15 @@ class FakeGh:
         result, status = None, 0
         if endpoint == f"commits/{SHA}":
             result = {"sha": SHA}
-        elif endpoint == f"commits/tags/{TAG}":
+        elif endpoint == f"git/ref/tags/{TAG}":
             self.tag_queries += 1
             if self.change_tag_before_publish and self.tag_queries > 1:
                 self.tag_sha = "b" * 40
+            result = {"ref": "refs/tags/" + TAG, "object": {
+                "type": self.tag_kind, "sha": self.tag_sha if self.tag_kind == "commit" else "c" * 40,
+            }} if self.tag_sha else None
+            status = 0 if result else 1
+        elif endpoint == f"commits/tags/{TAG}":
             result = {"sha": self.tag_sha} if self.tag_sha else None
             status = 0 if result else 1
         elif endpoint == f"releases/tags/{TAG}":
@@ -236,7 +242,7 @@ class PublishReleaseTests(unittest.TestCase):
         self.assertEqual(kinds[-1], "PATCH")
         publish_index = kinds.index("PATCH")
         self.assertTrue(all(index < publish_index for index, kind in enumerate(kinds) if kind == "upload"))
-        self.assertEqual(fake.events[publish_index - 1][1], "commits/tags/" + TAG)
+        self.assertEqual(fake.events[publish_index - 1][1], "git/ref/tags/" + TAG)
         self.assertIsNone(fake.tag_sha)
 
     def test_new_tag_conflict_appearing_during_upload_keeps_draft(self):
@@ -300,6 +306,19 @@ class PublishReleaseTests(unittest.TestCase):
             release.publish(TAG, SHA, self.validated(), fake.github())
         self.assertIsNone(fake.release)
         self.assertTrue(all(event[0] == "GET" for event in fake.events))
+
+    def test_annotated_tag_is_peeled_to_source_commit(self):
+        fake = FakeGh()
+        fake.tag_kind = "tag"
+        self.assertEqual(release.resolve_tag(TAG, fake.github()), {"sha": SHA})
+        self.assertEqual([event[1] for event in fake.events], ["git/ref/tags/" + TAG, "commits/tags/" + TAG])
+
+    def test_http_422_is_not_treated_as_an_absent_tag(self):
+        def rejected(command, **kwargs):
+            return subprocess.CompletedProcess(command, 1, "", "gh: No commit found for SHA (HTTP 422)")
+        github = release.GitHub("Bentley734/iPlex", rejected)
+        with self.assertRaisesRegex(release.ReleaseError, "HTTP 422"):
+            github.api("commits/tags/absent", missing_ok=True)
 
 
 if __name__ == "__main__":
