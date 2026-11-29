@@ -74,7 +74,9 @@ struct GlobalLibrarySearch: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            #if !os(tvOS)
             .scrollContentBackground(theme.isOLED ? .hidden : .automatic)
+            #endif
             .background(theme.isOLED ? Color.black : Color.clear)
         }
         .padding(22)
