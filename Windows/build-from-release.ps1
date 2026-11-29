@@ -210,7 +210,7 @@ foreach ($file in $sourceInputs) {
     }
 }
 $sourceCommit = $null
-if (Get-Command git -ErrorAction SilentlyContinue) {
+if ((Test-Path -LiteralPath (Join-Path $sourceRoot '.git')) -and (Get-Command git -ErrorAction SilentlyContinue)) {
     $gitHead = & git -C $sourceRoot rev-parse HEAD 2>$null
     if ($LASTEXITCODE -eq 0) { $sourceCommit = $gitHead.Trim() }
 }
