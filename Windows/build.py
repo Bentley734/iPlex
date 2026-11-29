@@ -15,13 +15,8 @@ ASSETS = ROOT.parent / "Assets"
 SDK_DIGEST = "5ea526bbd728adda0da4d31219267e96460494a427e4894c4e09d9f320f4b9aa"
 VLC_PACKAGE = ROOT.parent / "Dependencies/VideoLAN.LibVLC.Windows.3.0.24.nupkg"
 VLC_DIGEST = "3da3f37ee2b2b10e5c788d830a3b513658c36521ea1b0f966ed86eb69f41ef3c"
-DEFAULT_ICON = "prismatic-note"
-ICONS = (
-    DEFAULT_ICON, "prismatic-note-dark", "music-gradient", "music-wordmark", "music-crimson",
-    "music-monochrome", "music-orange", "music-artists", "music-pink", "napster",
-    "napster-mono", "spotify", "plex",
-    "wmp-classic", "media-player-classic", "wmp-glass", "vlc-classic", "vlc", "quicktime", "itunes-disc", "itunes-11",
-)
+DEFAULT_ICON = "prismatic-note-dark"
+ICONS = (DEFAULT_ICON,)
 
 
 def make_icon(png, destination):
@@ -176,7 +171,7 @@ def main():
         subprocess.run(command + flags + [str(p) for p in sources], check=True)
         with ZipFile(args.output / "iPlex.Windows.zip", "w", ZIP_DEFLATED) as bundle:
             bundle.write(args.output / "iPlex.exe", "iPlex.exe")
-            bundle.write(stage / (DEFAULT_ICON + ".ico"), "Icons/Prismatic Note Light.ico")
+            bundle.write(stage / (DEFAULT_ICON + ".ico"), "Icons/Prismatic Note Dark.ico")
             bundle.write(ROOT / "HLS-js-LICENSE.txt", "Notices/HLS-js-LICENSE.txt")
             for name in ("VideoLAN-LICENSE.txt", "VideoLAN-SOURCE.txt"):
                 bundle.write(ASSETS / name, "Notices/" + name)

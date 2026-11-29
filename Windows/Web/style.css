@@ -164,10 +164,6 @@ body {
 .plex-choice select { max-width:70%; min-width:0; }
 #settings-page::backdrop { background:#070b17aa; }
 .settings-head, .theme-choice, .header-logo-choice { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-.icon-choices { display:grid; grid-template-columns:repeat(auto-fit,minmax(103px,1fr)); gap:8px; margin-top:12px; }
-.icon-choices button { display:grid; justify-items:center; align-content:start; gap:7px; padding:8px 5px; font-size:12px; }
-.icon-choices img { width:48px; height:48px; object-fit:contain; }
-.icon-choices button[aria-pressed=true] { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 14%,var(--panel)); }
 .library-sections { display:grid; grid-template-columns:repeat(auto-fit,minmax(112px,1fr)); gap:10px; margin-top:12px; }
 .library-sections label { display:flex; align-items:center; gap:6px; }
 .library-sections input { accent-color:var(--accent); }

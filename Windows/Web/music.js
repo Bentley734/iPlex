@@ -1609,14 +1609,6 @@
     if (event.target.value) host({action:'selectToolDriveLibrary', library:event.target.value});
   };
   get('quick-library').onchange = get('library').onchange = event => { if (event.target.value) host({action:'selectLibrary', library:event.target.value}); };
-  const iconChoices = Array.from(get('icon-choices').querySelectorAll('button'));
-  function chooseIcon(value) {
-    const choice = iconChoices.find(option => option.value === value) || iconChoices[0];
-    for (const option of iconChoices) option.setAttribute('aria-pressed', String(option === choice));
-    try { localStorage.setItem('musicroom-icon', choice.value); } catch {}
-    host({action:'icon', choice:choice.value});
-  }
-  for (const choice of iconChoices) choice.onclick = () => chooseIcon(choice.value);
   const sectionToggles = new Map();
   for (const tab of sectionNames) {
     const label = node('label', sectionLabel(tab));
@@ -1658,7 +1650,7 @@
     const eq = JSON.parse(localStorage.getItem('musicroom-eq')) || {};
     get('eq-magik').checked = eq.magik === true;
     for (const band of bands) get(band).value = Math.max(-10, Math.min(10, Number(eq[band]) || 0));
-    chooseIcon(localStorage.getItem('musicroom-icon'));
+    localStorage.removeItem('musicroom-icon');
   } catch {}
   updateEQ();
   get('search').oninput = () => {

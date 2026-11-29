@@ -358,8 +358,6 @@ struct MusicSettings: View {
     @Environment(\.dismiss) private var dismiss
     #if os(macOS)
     @EnvironmentObject private var updates: MacAppUpdates
-    #else
-    @State private var showAppIcons = false
     #endif
 
     private var palette: ArtworkPalette? { artworkColors ? library.playingPalette : nil }
@@ -412,13 +410,6 @@ struct MusicSettings: View {
                             Image(systemName: "chevron.right")
                         }
                     }
-                    #if !os(macOS)
-                    Divider()
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("App Icon").font(.headline)
-                        Button("Choose App Icon") { showAppIcons = true }
-                    }
-                    #endif
                     Divider()
                     Picker("Library Layout", selection: $libraryLayout) {
                         ForEach(LibraryLayout.allCases) { layout in
@@ -541,9 +532,6 @@ struct MusicSettings: View {
         .sheet(isPresented: $showHeaderAppearance) { HeaderAppearanceSettings(library: library) }
         #if os(macOS)
         .frame(width: 490, height: 560)
-        #endif
-        #if os(iOS) || os(tvOS)
-        .sheet(isPresented: $showAppIcons) { MusicAppIconPicker() }
         #endif
         .musicSheet(theme)
         .tint(theme.accent(using: palette))
