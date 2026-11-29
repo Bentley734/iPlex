@@ -32,6 +32,7 @@ namespace MusicRoom
         AppUpdater.Release appRelease;
         byte[] appUpdate;
         bool installingUpdate;
+        bool oledTheme;
 
         public MusicWindow(string updateAcknowledgment = null)
         {
@@ -41,7 +42,7 @@ namespace MusicRoom
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1120, 750);
             MinimumSize = new Size(780, 530);
-            BackColor = view.DefaultBackgroundColor = Color.FromArgb(19, 19, 23);
+            BackColor = view.DefaultBackgroundColor = Color.Black;
             view.Bounds = ClientRectangle;
             Controls.Add(view);
             ClientSizeChanged += (sender, args) => FitLibraryWebView();
@@ -166,6 +167,13 @@ namespace MusicRoom
 
         NativeVideoWindow nativeVideo;
 
+        void SetAppearanceTheme(bool oled)
+        {
+            oledTheme = oled;
+            BackColor = view.DefaultBackgroundColor = oled ? Color.Black : Color.FromArgb(19, 19, 23);
+            if (nativeVideo != null && !nativeVideo.IsDisposed) nativeVideo.SetOLED(oled);
+        }
+
         void OpenNativeVideo(Dictionary<string, object> request)
         {
             long id = WindowsMediaService.Num(request, "id");
@@ -186,6 +194,7 @@ namespace MusicRoom
                     if (result != "progress" && (result != "ended" || advance)) nativeVideo = null;
                     Emit("plexNativeVideo", new { id, result, seconds });
                 });
+                nativeVideo.SetOLED(oledTheme);
                 nativeVideo.Show(this);
             }
             catch (Exception)
@@ -211,7 +220,12 @@ namespace MusicRoom
                     AppUpdater.Confirm(updateAcknowledgment);
                     updateAcknowledgment = null;
                 }
-                if (action == "openFloatingPlayer" || action == "closeFloatingPlayer")
+                if (action == "appearanceTheme")
+                {
+                    object oled;
+                    SetAppearanceTheme(request.TryGetValue("oled", out oled) && Object.Equals(oled, true));
+                }
+                else if (action == "openFloatingPlayer" || action == "closeFloatingPlayer")
                     BeginInvoke(new Action(() => { if (!closing) SetFloatingPlayer(action == "openFloatingPlayer"); }));
                 else if (action == "dragFloatingPlayer")
                     BeginInvoke(new Action(() => { if (!closing && floatingPlayer) DragFloatingPlayer(); }));
@@ -291,6 +305,7 @@ namespace MusicRoom
                         }
                         if (result == "failed") Emit("offlineError", "This download could not be opened.");
                     });
+                nativeVideo.SetOLED(oledTheme);
                 nativeVideo.Show(this);
             }
             catch (Exception)

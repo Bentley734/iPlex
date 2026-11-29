@@ -2,6 +2,7 @@
 import SwiftUI
 
 struct TVNavigationRail<Content: View>: View {
+    @MusicAppearance private var theme
     let title: String
     @ViewBuilder let content: () -> Content
 
@@ -22,7 +23,7 @@ struct TVNavigationRail<Content: View>: View {
         .padding(.horizontal, 6)
         .frame(width: 300)
         .frame(maxHeight: .infinity, alignment: .topLeading)
-        .background(.white.opacity(0.065), in: .rect(cornerRadius: 28))
+        .background(theme.isOLED ? theme.surface : Color.white.opacity(0.065), in: .rect(cornerRadius: 28))
     }
 }
 

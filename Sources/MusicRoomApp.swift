@@ -264,7 +264,7 @@ private struct MusicWindow: View {
                                  accent: LiquidGlassColor.hex(copper) ?? "#abe3ff",
                                  tint: glassTint.color(for: theme).flatMap(LiquidGlassColor.hex),
                                  density: LiquidGlassAppearance.density(glassTransparency),
-                                 hover: glassHoverEffects, transport: archiveTransport,
+                                 hover: glassHoverEffects, oled: theme.isOLED, transport: archiveTransport,
                                  volume: model.playbackVolume, pauseOutsidePlayback: model.player.pause,
                                  openPlexSettings: { showSettings = true })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

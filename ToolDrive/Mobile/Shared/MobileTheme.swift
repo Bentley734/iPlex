@@ -8,6 +8,7 @@ struct IPlexArchiveAppearance {
     let accent: Color
     let tint: Color?
     let density: Double
+    var oled = false
 
     var muted: Color { text.opacity(0.73) }
 }
@@ -211,7 +212,9 @@ private struct ArchivePage: ViewModifier {
             .scrollContentBackground(.hidden)
             #endif
             .background {
-                if !sharesWindow {
+                if appearance.oled {
+                    Color.black.ignoresSafeArea().allowsHitTesting(false)
+                } else if !sharesWindow {
                     ZStack {
                         Color(archiveRGB: 0x152037).opacity(solid ? 1 : 0.6)
                         if !solid, let tint = appearance.tint {
@@ -240,7 +243,13 @@ private struct ArchiveSurface: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         let glass = theme.usesGlass || (control && glassControls)
         let shape = RoundedRectangle(cornerRadius: cornerRadius ?? (glass && control ? 22 : theme.cornerRadius), style: .continuous)
-        if glass && !solid {
+        if appearance.oled {
+            content.background(Color(archiveRGB: control ? 0x141416 : 0x0c0c0e), in: shape)
+                .overlay {
+                    shape.strokeBorder(appearance.text.opacity(contrast == .increased ? 0.55 : 0.18))
+                        .allowsHitTesting(false)
+                }
+        } else if glass && !solid {
             if control, #available(iOS 26, tvOS 26, *) {
                 content.background {
                     Color.clear
@@ -287,7 +296,9 @@ struct ArchiveRowBackground: View {
 
     var body: some View {
         ZStack {
-            if theme == .liquidGlass && !solid {
+            if appearance.oled {
+                Color(archiveRGB: 0x0c0c0e)
+            } else if theme == .liquidGlass && !solid {
                 Rectangle().fill(.thinMaterial)
                     .opacity(opacity.amount(0.55, min: 0.28, max: 0.86))
                 if let tint = appearance.tint {
@@ -362,11 +373,20 @@ private struct StagePhoto: View {
 }
 
 struct ArchiveThemeArtwork: View {
+    @Environment(\.iplexArchiveAppearance) private var appearance
     let theme: MobileTheme
     let picture: FrontRowPicture
     let wallpaperID: String
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if appearance.oled {
+            Color.black.accessibilityHidden(true).allowsHitTesting(false)
+        } else {
+            standardArtwork
+        }
+    }
+
+    private var standardArtwork: some View {
         ZStack {
             theme.page
             switch theme {

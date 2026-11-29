@@ -70,7 +70,8 @@ struct VideoDetailsPage<Actions: View, Episodes: View>: View {
     var body: some View {
         layout
         .background {
-            if wallpaper.background == .gradient { theme.backdrop }
+            if theme.isOLED { Color.black }
+            else if wallpaper.background == .gradient { theme.backdrop }
         }
         .task(id: [section, item.id, String(ready), String(retry)]) {
             guard ready else { return }
@@ -106,7 +107,7 @@ struct VideoDetailsPage<Actions: View, Episodes: View>: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(width: 485)
-                .background(.white.opacity(0.07), in: .rect(cornerRadius: 22))
+                .background(theme.isOLED ? theme.surface : Color.white.opacity(0.07), in: .rect(cornerRadius: 22))
                 .focusSection()
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 22) {
@@ -220,12 +221,16 @@ struct VideoDetailsPage<Actions: View, Episodes: View>: View {
 
     private var backdrop: some View {
         ZStack {
-            LinearGradient(colors: [theme.accent.opacity(0.36), theme.surface, Color.black.opacity(0.74)],
-                           startPoint: .topTrailing, endPoint: .bottomLeading)
-            if let path = details?.backdrop {
-                artwork(path, icon: "film", placeholder: false)
+            if theme.isOLED {
+                Color.black
+            } else {
+                LinearGradient(colors: [theme.accent.opacity(0.36), theme.surface, Color.black.opacity(0.74)],
+                               startPoint: .topTrailing, endPoint: .bottomLeading)
+                if let path = details?.backdrop {
+                    artwork(path, icon: "film", placeholder: false)
+                }
+                LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .center, endPoint: .bottom)
             }
-            LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .center, endPoint: .bottom)
         }
         .accessibilityHidden(true)
     }

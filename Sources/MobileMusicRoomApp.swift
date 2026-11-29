@@ -175,7 +175,7 @@ private struct MusicLibraryScreen: View {
         if library.toolDriveSelected {
             ToolDriveArchiveView(title: library.sectionName(.toolDrive), text: theme.text,
                                  accent: accent, tint: glassTint.color(for: theme),
-                                 density: LiquidGlassAppearance.density(glassTransparency),
+                                 density: LiquidGlassAppearance.density(glassTransparency), oled: theme.isOLED,
                                  transport: archiveTransport, pauseOutsidePlayback: library.player.pause,
                                  plexSettings: { AnyView(MusicSettings(library: library)) })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -270,8 +270,12 @@ private struct MusicLibraryScreen: View {
         .foregroundStyle(.white)
         .background {
             ZStack {
-                Color(red: 0.035, green: 0.044, blue: 0.075)
-                theme.backdrop(using: palette).opacity(0.45)
+                if theme.isOLED {
+                    Color.black
+                } else {
+                    Color(red: 0.035, green: 0.044, blue: 0.075)
+                    theme.backdrop(using: palette).opacity(0.45)
+                }
             }
             .ignoresSafeArea()
         }

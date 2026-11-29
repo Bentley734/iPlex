@@ -68,33 +68,48 @@ enum LiquidGlassColor {
     #endif
 }
 
+enum LiquidGlassTheme: String, CaseIterable, Identifiable {
+    static let preferenceKey = "LiquidGlassTheme"
+    case liquidGlass, oled
+
+    var id: Self { self }
+    var label: String { self == .oled ? "Liquid Glass OLED" : "Liquid Glass" }
+}
+
 @propertyWrapper
 struct MusicAppearance: DynamicProperty {
     @AppStorage(LiquidGlassColor.textKey) private var text = ""
     @AppStorage(LiquidGlassColor.accentKey) private var accent = ""
+    @AppStorage(LiquidGlassTheme.preferenceKey) private var selection = LiquidGlassTheme.liquidGlass
 
-    var wrappedValue: MusicTheme { MusicTheme(customText: text, customAccent: accent) }
+    var wrappedValue: MusicTheme { MusicTheme(customText: text, customAccent: accent, selection: selection) }
 }
 
 struct MusicTheme {
     let customText: String
     let customAccent: String
+    var selection = LiquidGlassTheme.liquidGlass
     let scheme = ColorScheme.dark
-    let surface = Color(red: 0.12, green: 0.17, blue: 0.28)
+    var isOLED: Bool { selection == .oled }
+    var surface: Color { isOLED ? Color(white: 0.025) : Color(red: 0.12, green: 0.17, blue: 0.28) }
     var text: Color { LiquidGlassColor.color(customText) ?? Color(red: 242/255, green: 247/255, blue: 1) }
     private var customAccentColor: Color? { LiquidGlassColor.color(customAccent) }
     var accent: Color { customAccentColor ?? Color(red: 171/255, green: 227/255, blue: 1) }
 
-    var backdrop: some View {
-        ZStack {
-            LinearGradient(colors: [surface, Color(red: 0.04, green: 0.07, blue: 0.14)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            RadialGradient(colors: [Color.indigo.opacity(0.82), .clear],
-                           center: .topTrailing, startRadius: 16, endRadius: 640)
-            RadialGradient(colors: [Color(red: 0.05, green: 0.53, blue: 0.72).opacity(0.52), .clear],
-                           center: .bottomLeading, startRadius: 12, endRadius: 580)
-            RadialGradient(colors: [Color(red: 0.23, green: 0.53, blue: 0.90).opacity(0.25), .clear],
-                           center: UnitPoint(x: 0.24, y: 0.16), startRadius: 16, endRadius: 390)
+    @ViewBuilder var backdrop: some View {
+        if isOLED {
+            Color.black
+        } else {
+            ZStack {
+                LinearGradient(colors: [surface, Color(red: 0.04, green: 0.07, blue: 0.14)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                RadialGradient(colors: [Color.indigo.opacity(0.82), .clear],
+                               center: .topTrailing, startRadius: 16, endRadius: 640)
+                RadialGradient(colors: [Color(red: 0.05, green: 0.53, blue: 0.72).opacity(0.52), .clear],
+                               center: .bottomLeading, startRadius: 12, endRadius: 580)
+                RadialGradient(colors: [Color(red: 0.23, green: 0.53, blue: 0.90).opacity(0.25), .clear],
+                               center: UnitPoint(x: 0.24, y: 0.16), startRadius: 16, endRadius: 390)
+            }
         }
     }
 
@@ -102,7 +117,7 @@ struct MusicTheme {
         customAccentColor ?? palette?.accent(in: scheme) ?? accent
     }
 
-    func surface(using palette: ArtworkPalette?) -> Color { palette?.wash(in: scheme) ?? surface }
+    func surface(using palette: ArtworkPalette?) -> Color { isOLED ? surface : palette?.wash(in: scheme) ?? surface }
 
     func backdrop(using palette: ArtworkPalette?, allowsAnimatedGradient: Bool = true) -> some View {
         ThemeArtworkBackdrop(theme: self, palette: palette, allowsAnimatedGradient: allowsAnimatedGradient)
@@ -118,14 +133,16 @@ private struct ThemeArtworkBackdrop: View {
 
     var body: some View {
         theme.backdrop.overlay {
-            if allowsAnimatedGradient, !reduceTransparency, wallpaper.background == .gradient {
-                AnimatedGradientBackdrop()
-            } else if !reduceTransparency, let image = wallpaper.image {
-                GlassWallpaperBackdrop(image: image, isPreset: wallpaper.background.isPreset)
-            } else if let palette {
-                ArtworkColorWash(palette: palette, scheme: theme.scheme)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+            if !theme.isOLED {
+                if allowsAnimatedGradient, !reduceTransparency, wallpaper.background == .gradient {
+                    AnimatedGradientBackdrop()
+                } else if !reduceTransparency, let image = wallpaper.image {
+                    GlassWallpaperBackdrop(image: image, isPreset: wallpaper.background.isPreset)
+                } else if let palette {
+                    ArtworkColorWash(palette: palette, scheme: theme.scheme)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
             }
         }
     }
@@ -215,36 +232,44 @@ private struct MusicGlassSurface: ViewModifier {
         let sheen = 0.12 * (1.2 - density * 0.45)
         content.background {
             ZStack {
-                if reduceTransparency {
-                    shape.fill(base)
-                } else if #available(macOS 26, iOS 26, tvOS 26, *) {
-                    let variant: Glass = density > 0.65 ? .regular : .clear
-                    let material = color.map { variant.tint($0.opacity(0.04 + density * 0.13)) } ?? variant
-                    Color.clear.glassEffect(material.interactive(interactive), in: shape)
-
+                if theme.isOLED {
+                    shape.fill(theme.surface)
+                    shape.fill(.linearGradient(colors: [.white.opacity(0.025), .clear],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing))
+                    shape.strokeBorder(.linearGradient(colors: [.white.opacity(0.16), .white.opacity(0.045), theme.accent.opacity(0.10)],
+                                                       startPoint: .topLeading, endPoint: .bottomTrailing))
                 } else {
-                    shape.fill(.thinMaterial).opacity(0.42 + density * 0.50)
-                }
+                    if reduceTransparency {
+                        shape.fill(base)
+                    } else if #available(macOS 26, iOS 26, tvOS 26, *) {
+                        let variant: Glass = density > 0.65 ? .regular : .clear
+                        let material = color.map { variant.tint($0.opacity(0.04 + density * 0.13)) } ?? variant
+                        Color.clear.glassEffect(material.interactive(interactive), in: shape)
 
-                shape.fill(base.opacity(0.08 + density * 0.63))
-                if let color, !reduceTransparency {
-                    shape.fill(color.opacity(0.04 + density * 0.06))
+                    } else {
+                        shape.fill(.thinMaterial).opacity(0.42 + density * 0.50)
+                    }
+
+                    shape.fill(base.opacity(0.08 + density * 0.63))
+                    if let color, !reduceTransparency {
+                        shape.fill(color.opacity(0.04 + density * 0.06))
+                    }
+                    shape.fill(.linearGradient(
+                        colors: [.white.opacity(sheen), edgeColor.opacity(sheen * 0.2), .clear],
+                        startPoint: .topLeading, endPoint: .bottomTrailing
+                    ))
+                    shape.strokeBorder(.linearGradient(
+                        stops: [.init(color: .white.opacity(edge), location: 0),
+                                .init(color: edgeColor.opacity(edge * 0.56), location: 0.26),
+                                .init(color: .white.opacity(0.08), location: 0.54),
+                                .init(color: edgeColor.opacity(edge * 0.46), location: 1)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing
+                    ))
+                    shape.inset(by: 1.25).strokeBorder(.linearGradient(
+                        colors: [.white.opacity(0.14), .clear, .black.opacity(0.24)],
+                        startPoint: .top, endPoint: .bottom
+                    ), lineWidth: 1)
                 }
-                shape.fill(.linearGradient(
-                    colors: [.white.opacity(sheen), edgeColor.opacity(sheen * 0.2), .clear],
-                    startPoint: .topLeading, endPoint: .bottomTrailing
-                ))
-                shape.strokeBorder(.linearGradient(
-                    stops: [.init(color: .white.opacity(edge), location: 0),
-                            .init(color: edgeColor.opacity(edge * 0.56), location: 0.26),
-                            .init(color: .white.opacity(0.08), location: 0.54),
-                            .init(color: edgeColor.opacity(edge * 0.46), location: 1)],
-                    startPoint: .topLeading, endPoint: .bottomTrailing
-                ))
-                shape.inset(by: 1.25).strokeBorder(.linearGradient(
-                    colors: [.white.opacity(0.14), .clear, .black.opacity(0.24)],
-                    startPoint: .top, endPoint: .bottom
-                ), lineWidth: 1)
             }
             .shadow(color: .black.opacity(0.26), radius: 12, y: 5)
             .allowsHitTesting(false)
@@ -262,7 +287,7 @@ extension View {
     func musicSheet(_ theme: MusicTheme) -> some View {
         foregroundStyle(theme.text)
             .musicGlass(theme, radius: 24)
-            .presentationBackground(.clear)
+            .presentationBackground(theme.isOLED ? Color.black : Color.clear)
     }
 }
 
@@ -338,6 +363,7 @@ enum VideoSubtitleMode: String, CaseIterable, Identifiable {
 struct MusicSettings: View {
     @ObservedObject var library: LibraryModel
     @MusicAppearance private var theme
+    @AppStorage(LiquidGlassTheme.preferenceKey) private var themeSelection = LiquidGlassTheme.liquidGlass
     @AppStorage(LiquidGlassColor.textKey) private var textColor = ""
     @AppStorage(LiquidGlassColor.accentKey) private var accentColor = ""
     @AppStorage(LiquidGlassTint.preferenceKey) private var liquidTint = LiquidGlassTint.themeDefault
@@ -375,18 +401,27 @@ struct MusicSettings: View {
                     Divider()
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Liquid Glass").font(.headline)
+                        Picker("Theme", selection: $themeSelection) {
+                            ForEach(LiquidGlassTheme.allCases) { option in Text(option.label).tag(option) }
+                        }
                         GlassColorControl(title: "Text Color", saved: $textColor, defaultHex: LiquidGlassColor.defaultText)
                         GlassColorControl(title: "Accent Color", saved: $accentColor, defaultHex: LiquidGlassColor.defaultAccent)
                     }
                     .foregroundStyle(Color.primary)
                     .tint(.blue)
-                    transparencyControl
+                    transparencyControl.disabled(theme.isOLED)
                     Picker("Liquid Glass Tint", selection: $liquidTint) {
                         ForEach(LiquidGlassTint.allCases) { tint in
                             Text(tint.label).tag(tint)
                         }
                     }
-                    GlassWallpaperSettings()
+                    .disabled(theme.isOLED)
+                    if theme.isOLED {
+                        Text("True black backgrounds and dim glass. Background images and animated gradients return when you switch to Liquid Glass.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    } else {
+                        GlassWallpaperSettings()
+                    }
                     Picker("Page Transition", selection: $pageTransitionStyle) {
                         ForEach(PageTransitionStyle.allCases) { effect in Text(effect.label).tag(effect) }
                     }
@@ -396,7 +431,7 @@ struct MusicSettings: View {
                     Toggle("Artwork Colors", isOn: $artworkColors)
                         .help("Match the interface to the artwork for the current track.")
                     Toggle("Animate Artwork Colors", isOn: $animateArtworkColors)
-                        .disabled(!artworkColors)
+                        .disabled(!artworkColors || theme.isOLED)
                         .help("Let the album colors drift slowly across the background.")
                     Picker("Mini-player", selection: $miniPlayerStyle) {
                         ForEach(MiniPlayerStyle.allCases) { style in

@@ -528,15 +528,16 @@
     const root = document.documentElement;
     const appearance = getComputedStyle(root);
     const value = name => appearance.getPropertyValue('--' + name).trim();
+    const oled = root.dataset.theme === 'oled';
     const channels = value('custom-tint-rgb');
     const tint = root.dataset.glassTint === 'none' ? '' : channels ? `rgb(${channels})` : value('accent');
-    const gradient = root.hasAttribute('data-animated-gradient') ? {
+    const gradient = !oled && root.hasAttribute('data-animated-gradient') ? {
       motion:root.dataset.gradientMotion, duration:value('gradient-duration'), dimming:value('gradient-dimming'),
       colors:[1,2,3].map(index => value('gradient-color-' + index))
     } : null;
     return {title:titles.toolDrive, text:value('text'), accent:value('accent'), gradient,
             density:value('glass-density'), tint,
-            background:value('panel'), hover:root.hasAttribute('data-glass-hover')};
+            background:oled ? '#000000' : value('panel'), oled, hover:root.hasAttribute('data-glass-hover')};
   }
   function openArchive(open) {
     const entering = open && !archiveOpen;
@@ -565,7 +566,7 @@
   new MutationObserver(() => { if (archiveOpen) reportArchiveBounds(); })
     .observe(document.body, {subtree:true, attributes:true, attributeFilter:['open']});
   new MutationObserver(() => { if (archiveOpen) reportArchiveBounds(); })
-    .observe(document.documentElement, {attributes:true, attributeFilter:['style', 'data-glass-hover', 'data-glass-tint', 'data-artwork-colors', 'data-animated-gradient', 'data-gradient-motion']});
+    .observe(document.documentElement, {attributes:true, attributeFilter:['style', 'data-theme', 'data-glass-hover', 'data-glass-tint', 'data-artwork-colors', 'data-animated-gradient', 'data-gradient-motion']});
   function resumeArchive() {
     if (preferredKind === 'toolDrive') openArchive(true);
     if (preferredKind === 'downloads') openDownloads(true);

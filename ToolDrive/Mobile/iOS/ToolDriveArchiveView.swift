@@ -6,12 +6,12 @@ public struct ToolDriveArchiveView: View {
     private let pauseOutsidePlayback: () -> Void
     private let plexSettings: () -> AnyView
 
-    public init(title: String, text: Color, accent: Color, tint: Color?, density: Double,
+    public init(title: String, text: Color, accent: Color, tint: Color?, density: Double, oled: Bool = false,
                 transport: ToolDriveTransport, pauseOutsidePlayback: @escaping () -> Void,
                 plexSettings: @escaping () -> AnyView) {
         self.transport = transport
         archive = transport.catalog
-        appearance = IPlexArchiveAppearance(title: title, text: text, accent: accent, tint: tint, density: density)
+        appearance = IPlexArchiveAppearance(title: title, text: text, accent: accent, tint: tint, density: density, oled: oled)
         self.pauseOutsidePlayback = pauseOutsidePlayback
         self.plexSettings = plexSettings
     }
@@ -29,12 +29,14 @@ public struct ToolDriveArchiveView: View {
             .environmentObject(plex)
             .environment(\.iplexPlexSettings, plexSettings)
             .environment(\.iplexArchiveAppearance, appearance)
-            .environment(\.mobileTheme, .liquidGlass)
+            .environment(\.mobileTheme, appearance.oled ? .oledDark : .liquidGlass)
             .environment(\.mobileGlassControls, true)
             .environment(\.archiveAccent, appearance.accent)
             .environment(\.glassOpacity, GlassOpacity(Int(appearance.density * 100)))
 
             .tint(appearance.accent)
+            .preferredColorScheme(appearance.oled ? .dark : nil)
+            .background(appearance.oled ? Color.black : Color.clear)
             .task {
                     audio.onShowCompleted = { [weak archive] id in archive?.markListened(id) }
                     await archive.load()

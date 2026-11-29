@@ -804,7 +804,7 @@
   function chooseArtworkColors(enabled) {
     artworkColors = enabled;
     get('artwork-colors').checked = enabled;
-    get('animate-artwork-colors').disabled = !enabled;
+    get('animate-artwork-colors').disabled = !enabled || layout.dataset.theme === 'oled';
     try { localStorage.setItem('musicroom-artwork-colors', enabled ? '1' : '0'); } catch {}
     updateArtworkColors(playbackState);
     applyPalette();

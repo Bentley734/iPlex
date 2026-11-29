@@ -291,6 +291,10 @@ namespace ToolDriveOffline
         internal void SetAppearance(object settings)
         {
             string json = CatalogUpdater.Serializer().Serialize(settings);
+            var appearance = CatalogUpdater.Serializer().Deserialize<Dictionary<string, object>>(json);
+            object oled;
+            bool useOLED = appearance != null && appearance.TryGetValue("oled", out oled) && Object.Equals(oled, true);
+            BackColor = view.DefaultBackgroundColor = useOLED ? Color.Black : Color.FromArgb(19, 19, 23);
             if (json == appearanceJson) return;
             appearanceJson = json;
             Script("window.applyIPlexArchiveAppearance?.(" + json + ")");

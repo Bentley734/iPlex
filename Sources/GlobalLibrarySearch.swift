@@ -6,6 +6,7 @@ import ToolDriveMobile
 #endif
 
 struct GlobalLibrarySearch: View {
+    @MusicAppearance private var theme
     @ObservedObject var library: LibraryModel
     let archive: ToolDriveTransport
     var credit: PlexVideoCredit?
@@ -64,6 +65,7 @@ struct GlobalLibrarySearch: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
                             }
+                            .listRowBackground(theme.isOLED ? theme.surface : nil)
                         }
                     }
                 }
@@ -72,6 +74,8 @@ struct GlobalLibrarySearch: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .scrollContentBackground(theme.isOLED ? .hidden : .automatic)
+            .background(theme.isOLED ? Color.black : Color.clear)
         }
         .padding(22)
         #if os(macOS)
@@ -83,6 +87,9 @@ struct GlobalLibrarySearch: View {
             #endif
         }
         .task(id: [query, library.serverID, library.libraryID]) { await search() }
+        .musicSheet(theme)
+        .preferredColorScheme(theme.scheme)
+        .tint(theme.accent)
     }
 
     @MainActor

@@ -6,6 +6,8 @@ Browse artists, albums, genres, tracks, and playlists with Plex artwork and meta
 
 Movies and TV each remember their own Plex library selection. Browse movie posters and TV seasons, then select a movie or episode to play it. iPlex can play MKV and WebM locally through its bundled VideoLAN engine. The app also supports Direct Play through each platform’s media decoder. If the device cannot play that version, iPlex requests a compatible stream from Plex Media Server. You can also choose **Use Compatibility Mode** during playback. Fullscreen is available during playback. On macOS and Windows, Picture in Picture opens a movable, resizable video window with a **Keep on Top** option. On iPhone, iPad, and compatible Apple TV hardware, the system player provides Picture in Picture for supported streams. Direct Play depends on the device, file container, and codecs. Compatibility mode requires video transcoding on the Plex server.
 
+Choose **Settings → Theme → Liquid Glass OLED** for pure black backgrounds and darker glass on every platform, including players and Tool Drive. Text and accent colors remain customizable. Background images, gradients, tint, transparency, and artwork motion settings are saved and return when you switch back to **Liquid Glass**.
+
 ## Install
 
 Download the build for your platform from [GitHub Releases](https://github.com/Bentley734/iPlex/releases).

@@ -121,13 +121,13 @@ public struct ToolDriveArchiveView: NSViewRepresentable {
     private let openPlexSettings: () -> Void
 
     public init(title: String, active: Bool, text: String, accent: String, tint: String?, density: Double,
-                hover: Bool, transport: ToolDriveTransport, volume: Double, pauseOutsidePlayback: @escaping () -> Void,
+                hover: Bool, oled: Bool = false, transport: ToolDriveTransport, volume: Double, pauseOutsidePlayback: @escaping () -> Void,
                 openPlexSettings: @escaping () -> Void) {
         self.transport = transport
         self.active = active
         self.volume = volume
         appearance = ["title": title, "text": text, "accent": accent, "tint": tint ?? "",
-                      "density": density, "hover": hover]
+                      "density": density, "hover": hover, "oled": oled]
         self.pauseOutsidePlayback = pauseOutsidePlayback
         self.openPlexSettings = openPlexSettings
     }
