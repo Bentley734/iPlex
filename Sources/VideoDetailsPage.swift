@@ -49,9 +49,22 @@ struct VideoDetailsPage<Actions: View, Episodes: View>: View {
     private var isEpisode: Bool { item.type == "episode" }
 
     private var facts: [String] {
-        [isEpisode ? item.subtitle : details?.year.map { String($0) } ?? item.subtitle,
-         details?.minutes.map { "\($0) min" } ?? "",
-         details?.classification ?? ""].filter { !$0.isEmpty }
+        let dateText: String
+        if isEpisode {
+            dateText = item.subtitle
+        } else if let year = details?.year {
+            dateText = String(year)
+        } else {
+            dateText = item.subtitle
+        }
+        let durationText: String
+        if let minutes = details?.minutes {
+            durationText = "\(minutes) min"
+        } else {
+            durationText = ""
+        }
+        let classificationText: String = details?.classification ?? ""
+        return [dateText, durationText, classificationText].filter { !$0.isEmpty }
     }
 
     var body: some View {

@@ -170,7 +170,7 @@ with zipfile.ZipFile(artifact) as archive:
     assert archive.testzip() is None, 'Archive CRC verification failed'
 result = {
     'platform': platform, 'version': version, 'build': build, 'bundle_identifier': bundle_id,
-    'source_commit': commit, 'source_tag': 'v' + version, 'tooling_script_sha256': digest(tooling),
+    'source_commit': commit, 'release_tag': 'v' + version, 'tooling_script_sha256': digest(tooling),
     'dependency_fetch_script_sha256': digest(root / 'fetch-video-dependencies.sh'),
     'xcode': run('xcodebuild', '-version'), 'signing': signing, 'binaries': binaries,
     'artifact': artifact.name, 'artifact_sha256': digest(artifact), 'artifact_bytes': artifact.stat().st_size,
