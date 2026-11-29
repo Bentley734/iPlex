@@ -74,6 +74,7 @@ jobs:
           analyzer = sdk / 'cmdline-tools/latest/bin/apkanalyzer'
           tools = sdk / 'build-tools/36.0.0'
           xml = subprocess.check_output([str(analyzer), 'manifest', 'print', str(apk)], text=True)
+          (root / 'app/build/reports/packaged-manifest.xml').write_text(xml)
           manifest = ET.fromstring(xml)
           android = '{http://schemas.android.com/apk/res/android}'
           assert manifest.attrib['package'] == 'net.bentley734.iplex.preview'
@@ -93,7 +94,9 @@ jobs:
           assert not any('STORAGE' in permission or 'READ_MEDIA' in permission for permission in permissions)
           services = {item.attrib[android + 'name']: item for item in app.findall('service')}
           playback = next(item for name, item in services.items() if name.endswith('.PlaybackService'))
-          assert playback.attrib[android + 'foregroundServiceType'] == 'mediaPlayback'
+          service_type = playback.attrib[android + 'foregroundServiceType']
+          # The compiled manifest stores this enum as the ServiceInfo bitmask.
+          assert service_type == 'mediaPlayback' or int(service_type, 0) == 2, service_type
           assert playback.attrib[android + 'exported'] == 'false'
           signature = subprocess.check_output([str(tools / 'apksigner'), 'verify', '--verbose', '--print-certs', str(apk)], text=True)
           assert 'CN=Android Debug' in signature, 'APK must use the Android development signing certificate'
