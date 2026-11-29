@@ -375,11 +375,12 @@ private struct MusicWindow: View {
     @ViewBuilder private var connectionControls: some View {
         if let message = model.message { Text(message).foregroundStyle(copper) }
         if model.busy {
-            ProgressView(model.signInURL == nil ? "Connecting…" : "Waiting for Plex sign-in…")
-            HStack {
-                if let url = model.signInURL { Link("Reopen Plex sign-in", destination: url) }
-                Button("Cancel") { model.cancel() }
+            if let code = model.linkCode {
+                PlexLinkCodePrompt(code: code, authorizationURL: model.signInURL)
+            } else {
+                ProgressView("Connecting…")
             }
+            Button("Cancel") { model.cancel() }
         } else if !model.connected {
             Button("Connect Plex", action: model.signIn).buttonStyle(.borderedProminent)
         } else {

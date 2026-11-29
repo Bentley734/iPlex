@@ -14,7 +14,7 @@
 		0963354B7A8E8B7AC7C52E61 /* wordmark.png in Resources */ = {isa = PBXBuildFile; fileRef = F185419F294F55DB3C3CAE00 /* wordmark.png */; };
 		09FA5229CA9B1AB6B34BD1B9 /* VideoDetailsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = B231419E2817C1F973377DD4 /* VideoDetailsPage.swift */; };
 		0D0B4EBF64F1367C4F00D611 /* ShowDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 955B0403FEE18C8FC3634CD5 /* ShowDetailView.swift */; };
-		0D8B9B802C2B23D503C305AE /* MusicAppIconPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0B6189D5420E12F096AED5C /* MusicAppIconPicker.swift */; };
+		0D8B9B802C2B23D503C305AE /* MusicAppIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0B6189D5420E12F096AED5C /* MusicAppIcon.swift */; };
 		10340FE7F12AF86053A096ED /* MobileVLCKit.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = F28951F1D53D43A1D29492C2 /* MobileVLCKit.xcframework */; };
 		11A1EFAC56D164FB0A224889 /* PlayerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 109D6CF5E45B4DDC6F61EF87 /* PlayerController.swift */; };
 		11F3BB75364189A5F0A3B672 /* MacMiniPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE3A4685EF46B49FB6B22D90 /* MacMiniPlayer.swift */; };
@@ -47,7 +47,7 @@
 		40CCDAC2D8855E1F8AF96111 /* TVAboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA0234EDB29B91153A949FE7 /* TVAboutView.swift */; };
 		41BB757808343F6DE3116ACA /* AlbumCoverCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6581BBFF504F8BAA5B38470 /* AlbumCoverCache.swift */; };
 		41D79EEF812C5A9A994C8244 /* PlexVideoManifest.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFFD17F74980DC97E5F435E4 /* PlexVideoManifest.swift */; };
-		42811EF14C7EB41CB2F0D3CD /* MusicAppIconPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0B6189D5420E12F096AED5C /* MusicAppIconPicker.swift */; };
+		42811EF14C7EB41CB2F0D3CD /* MusicAppIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0B6189D5420E12F096AED5C /* MusicAppIcon.swift */; };
 		44CA82903C2BD4FAF29E8EDC /* PlaybackEqualizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BC1D71E65269005100C4E31 /* PlaybackEqualizer.swift */; };
 		454E941322007F6FB5CD2536 /* ToolDrive-iOS.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = BC6F36BAF9881D7380AD17A1 /* ToolDrive-iOS.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		454FE1F4FDC5B933B903B4DD /* MusicRoomApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EFA099A27452963E48DAEFD /* MusicRoomApp.swift */; };
@@ -98,7 +98,6 @@
 		9959D287B0EF37D30FBA83FB /* VideoLAN-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 20DA8624C5A602D1F228302A /* VideoLAN-LICENSE.txt */; };
 		9986C5B0BC30A08F62C49E57 /* GlassWallpaper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83BDC61173C885223594A01D /* GlassWallpaper.swift */; };
 		9B3C788DCE3EB58EF492A7D2 /* PlexService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C780AA4CF17CC09BC5ABE45 /* PlexService.swift */; };
-		9E13CD90F05F5C673D88190D /* iOSIconPreviews in Resources */ = {isa = PBXBuildFile; fileRef = 05B2D2D87BA0747B37ECE8A0 /* iOSIconPreviews */; };
 		9E7D949FF1020B634D8E49BB /* ArchiveDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9DA536660BDBFEC705648A0 /* ArchiveDiscovery.swift */; };
 		A272A82CAFFB57F00ACE8FCE /* MobilePlex.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE106F4D311A9287B57C73FC /* MobilePlex.swift */; };
 		A310ABD4935205734328FB47 /* PlaybackEqualizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB2214A23F301E7CB08F0366 /* PlaybackEqualizer.swift */; };
@@ -149,7 +148,6 @@
 		F728D4BFE9DF646E142E33D2 /* HeaderAppearanceSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B02B61B6F8ED3DD10CA6C591 /* HeaderAppearanceSettings.swift */; };
 		F7D000EAFF036916AC9FA4E6 /* GlassBackgrounds in Resources */ = {isa = PBXBuildFile; fileRef = E359008C174456F0E7E13E19 /* GlassBackgrounds */; };
 		F905822CE1DFB0F1DB80A2B6 /* TVKaleidoscope.metal in Sources */ = {isa = PBXBuildFile; fileRef = 4CEB33019888933A2455EB19 /* TVKaleidoscope.metal */; };
-		FADC6818B7AC6229F0DB486F /* TVIconPreviews in Resources */ = {isa = PBXBuildFile; fileRef = C9C23189D2582E8551851186 /* TVIconPreviews */; };
 		FAF17BE90AAB14D3F3CA8252 /* MobileLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01FF8E43B6C80BBAEE5E8F6 /* MobileLibrary.swift */; };
 		FE2F03EE995187836B4FACA3 /* ToolDriveArchiveView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A9BD3BFAFB5FB4D0AE6999C /* ToolDriveArchiveView.swift */; };
 /* End PBXBuildFile section */
@@ -201,7 +199,6 @@
 /* Begin PBXFileReference section */
 		02C87E2B4629BAD90F14018F /* AudioPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPlayer.swift; sourceTree = "<group>"; };
 		036E50F9A09EABA89FACCA36 /* TVVLCKit.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = TVVLCKit.xcframework; path = Dependencies/TVVLCKit.xcframework; sourceTree = "<group>"; };
-		05B2D2D87BA0747B37ECE8A0 /* iOSIconPreviews */ = {isa = PBXFileReference; lastKnownFileType = folder; name = iOSIconPreviews; path = Mobile/iOSIconPreviews; sourceTree = SOURCE_ROOT; };
 		0A9BD3BFAFB5FB4D0AE6999C /* ToolDriveArchiveView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolDriveArchiveView.swift; sourceTree = "<group>"; };
 		109D6CF5E45B4DDC6F61EF87 /* PlayerController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerController.swift; sourceTree = "<group>"; };
 		11258FE49A48E51D7EB9F265 /* MobileTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileTheme.swift; sourceTree = "<group>"; };
@@ -246,7 +243,7 @@
 		98840BB4D2D96BEA35B453B9 /* ArchiveWallpaper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveWallpaper.swift; sourceTree = "<group>"; };
 		994231CC3E59AB0C48302065 /* TVFilamentSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVFilamentSurface.swift; sourceTree = "<group>"; };
 		A01FF8E43B6C80BBAEE5E8F6 /* MobileLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileLibrary.swift; sourceTree = "<group>"; };
-		A0B6189D5420E12F096AED5C /* MusicAppIconPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicAppIconPicker.swift; sourceTree = "<group>"; };
+		A0B6189D5420E12F096AED5C /* MusicAppIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicAppIcon.swift; sourceTree = "<group>"; };
 		A2039AEF6F237EEFE851F5A1 /* VideoWatchStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoWatchStore.swift; sourceTree = "<group>"; };
 		A2D8D6D54E6232361B6D546B /* PlexView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlexView.swift; sourceTree = "<group>"; };
 		A5FD29343DF8F67713D13B64 /* iOS.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = iOS.xcassets; sourceTree = "<group>"; };
@@ -263,7 +260,6 @@
 		BC6F36BAF9881D7380AD17A1 /* ToolDrive-iOS.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = "ToolDrive-iOS.framework"; sourceTree = BUILT_PRODUCTS_DIR; };
 		C69FD3E93908A0408008D345 /* LibraryModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryModel.swift; sourceTree = "<group>"; };
 		C97A49FCD6AC086C13007CEB /* MobileMusicRoomApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileMusicRoomApp.swift; sourceTree = "<group>"; };
-		C9C23189D2582E8551851186 /* TVIconPreviews */ = {isa = PBXFileReference; lastKnownFileType = folder; name = TVIconPreviews; path = Mobile/TVIconPreviews; sourceTree = SOURCE_ROOT; };
 		CA0234EDB29B91153A949FE7 /* TVAboutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVAboutView.swift; sourceTree = "<group>"; };
 		CFFD17F74980DC97E5F435E4 /* PlexVideoManifest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlexVideoManifest.swift; sourceTree = "<group>"; };
 		D6581BBFF504F8BAA5B38470 /* AlbumCoverCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlbumCoverCache.swift; sourceTree = "<group>"; };
@@ -324,8 +320,6 @@
 			isa = PBXGroup;
 			children = (
 				A5FD29343DF8F67713D13B64 /* iOS.xcassets */,
-				05B2D2D87BA0747B37ECE8A0 /* iOSIconPreviews */,
-				C9C23189D2582E8551851186 /* TVIconPreviews */,
 				EF99A5BF8FAE5BAC92EC8A5B /* tvOS.xcassets */,
 			);
 			path = Mobile;
@@ -481,7 +475,7 @@
 				EF714F069BFA8BAE334EE31F /* MacVideoPresentation.swift */,
 				62D082230979C3114636B87D /* MediaDownloads.swift */,
 				C97A49FCD6AC086C13007CEB /* MobileMusicRoomApp.swift */,
-				A0B6189D5420E12F096AED5C /* MusicAppIconPicker.swift */,
+				A0B6189D5420E12F096AED5C /* MusicAppIcon.swift */,
 				A7C3DEA02512BD0C8E406A0F /* MusicGenreList.swift */,
 				12CCA42EAE03D88BB3496D33 /* MusicPlatform.swift */,
 				4EFA099A27452963E48DAEFD /* MusicRoomApp.swift */,
@@ -632,7 +626,6 @@
 				9959D287B0EF37D30FBA83FB /* VideoLAN-LICENSE.txt in Resources */,
 				302A4395B55B8B0627800F4D /* VideoLAN-SOURCE.txt in Resources */,
 				93D79DBF914029D9676C6472 /* iOS.xcassets in Resources */,
-				9E13CD90F05F5C673D88190D /* iOSIconPreviews in Resources */,
 				8024073E1FFD024E4705DA44 /* music-wordmarks.png in Resources */,
 				0963354B7A8E8B7AC7C52E61 /* wordmark.png in Resources */,
 			);
@@ -644,7 +637,6 @@
 			files = (
 				F7D000EAFF036916AC9FA4E6 /* GlassBackgrounds in Resources */,
 				523B49DEEF64BD699C9746FE /* HeaderMarks in Resources */,
-				FADC6818B7AC6229F0DB486F /* TVIconPreviews in Resources */,
 				82621AE7CE4C7B347586D4CC /* ToolDrive in Resources */,
 				B3454E96260F2C14C2E75C3E /* VideoLAN-LICENSE.txt in Resources */,
 				6399573E99B6264BFA63F0EF /* VideoLAN-SOURCE.txt in Resources */,
@@ -675,7 +667,7 @@
 				50FD1E765EF3D610380E5C03 /* MacVideoPresentation.swift in Sources */,
 				3D9F5B0880ED9C632AADB43B /* MediaDownloads.swift in Sources */,
 				733CA465AF821A663909CC7B /* MobileMusicRoomApp.swift in Sources */,
-				42811EF14C7EB41CB2F0D3CD /* MusicAppIconPicker.swift in Sources */,
+				42811EF14C7EB41CB2F0D3CD /* MusicAppIcon.swift in Sources */,
 				E301E1E7838B11175D01EF9A /* MusicGenreList.swift in Sources */,
 				8E529B00CBCA255DA72EBCA3 /* MusicPlatform.swift in Sources */,
 				45BD406408902A81EB0EE534 /* MusicRoomApp.swift in Sources */,
@@ -782,7 +774,7 @@
 				30FB9912CFC98B40FC532C8F /* MacVideoPresentation.swift in Sources */,
 				D7F3323D37C9FD9A46742C77 /* MediaDownloads.swift in Sources */,
 				B7E443953550133C851BC0A2 /* MobileMusicRoomApp.swift in Sources */,
-				0D8B9B802C2B23D503C305AE /* MusicAppIconPicker.swift in Sources */,
+				0D8B9B802C2B23D503C305AE /* MusicAppIcon.swift in Sources */,
 				CFCAD59E994057089D18A941 /* MusicGenreList.swift in Sources */,
 				564AA314BCCD696C8A91607B /* MusicPlatform.swift in Sources */,
 				454FE1F4FDC5B933B903B4DD /* MusicRoomApp.swift in Sources */,
@@ -847,7 +839,7 @@
 		397439B97D2997D30D57C318 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "PrismaticNoteDark MusicGradient MusicWordmark MusicCrimson MusicMonochrome MusicOrange MusicArtists MusicPink Napster NapsterMono Spotify Plex WmpClassic MediaPlayerClassic WmpGlass VlcClassic Vlc Quicktime ItunesDisc Itunes11";
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = PrismaticNoteDark;
 				ASSETCATALOG_COMPILER_APPICON_NAME = TVBrand;
 				ASSETCATALOG_COMPILER_LAUNCHIMAGE_NAME = LaunchImage;
 				FRAMEWORK_SEARCH_PATHS = (
@@ -901,7 +893,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 58;
+				CURRENT_PROJECT_VERSION = 59;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -916,7 +908,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = iPlex;
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "iPlex connects to your Plex Media Server.";
-				MARKETING_VERSION = 0.1.57;
+				MARKETING_VERSION = 0.1.58;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -929,7 +921,7 @@
 		64365578754BED6828A1E01D /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "PrismaticNoteDark MusicGradient MusicWordmark MusicCrimson MusicMonochrome MusicOrange MusicArtists MusicPink Napster NapsterMono Spotify Plex WmpClassic MediaPlayerClassic WmpGlass VlcClassic Vlc Quicktime ItunesDisc Itunes11";
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = PrismaticNoteDark;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				FRAMEWORK_SEARCH_PATHS = (
@@ -952,7 +944,7 @@
 		6CEB115B199E0BD249279873 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "PrismaticNoteDark MusicGradient MusicWordmark MusicCrimson MusicMonochrome MusicOrange MusicArtists MusicPink Napster NapsterMono Spotify Plex WmpClassic MediaPlayerClassic WmpGlass VlcClassic Vlc Quicktime ItunesDisc Itunes11";
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = PrismaticNoteDark;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				FRAMEWORK_SEARCH_PATHS = (
@@ -1006,7 +998,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 58;
+				CURRENT_PROJECT_VERSION = 59;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -1027,7 +1019,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = iPlex;
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "iPlex connects to your Plex Media Server.";
-				MARKETING_VERSION = 0.1.57;
+				MARKETING_VERSION = 0.1.58;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -1089,7 +1081,7 @@
 		ECBAE4830A62993D4C987AD8 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "PrismaticNoteDark MusicGradient MusicWordmark MusicCrimson MusicMonochrome MusicOrange MusicArtists MusicPink Napster NapsterMono Spotify Plex WmpClassic MediaPlayerClassic WmpGlass VlcClassic Vlc Quicktime ItunesDisc Itunes11";
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = PrismaticNoteDark;
 				ASSETCATALOG_COMPILER_APPICON_NAME = TVBrand;
 				ASSETCATALOG_COMPILER_LAUNCHIMAGE_NAME = LaunchImage;
 				FRAMEWORK_SEARCH_PATHS = (

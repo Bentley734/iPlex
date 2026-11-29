@@ -5,7 +5,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: https://image.tmdb.org https://metadata-static.plex.tv; media-src https://media.musicroom.invalid blob:; connect-src https://media.musicroom.invalid; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>iPlex</title>
-  <link rel="icon" href="prismatic-note.ico">
+  <link rel="icon" href="prismatic-note-dark.ico">
   <link rel="stylesheet" href="style.css">
   <script defer src="playback.js"></script>
   <script defer src="clickwheel.js"></script>
@@ -69,9 +69,15 @@
       </div>
     </section>
     <section id="welcome">
-      <img src="prismatic-note.png" alt="" width="74" height="74">
+      <img src="prismatic-note-dark.png" alt="" width="74" height="74">
       <h1 id="welcome-title">Connect to Plex</h1>
       <p id="connection-status" role="status">Browse and play music from your Plex server.</p>
+      <div id="plex-link" class="plex-link" hidden>
+        <p>Go to <b>plex.tv/link</b> on your phone or computer and enter this code.</p>
+        <div id="plex-link-code" class="plex-link-code" aria-label="Plex link code" role="status"></div>
+        <button id="open-plex-link" type="button">Open plex.tv/link</button>
+        <button id="new-plex-code" type="button">Get a New Code</button>
+      </div>
       <button class="primary" id="connect">Connect Plex</button>
       <button id="open-plex-settings" type="button" hidden>Open Plex Settings</button>
       <button id="refresh-plex" type="button" hidden>Refresh Plex Servers</button>
@@ -377,6 +383,12 @@
     <section id="connection">
       <h2>Plex Connection</h2>
       <button id="settings-connect" type="button" hidden>Connect Plex</button>
+      <div id="settings-plex-link" class="plex-link" hidden>
+        <p>Go to <b>plex.tv/link</b> on your phone or computer and enter this code.</p>
+        <div id="settings-plex-link-code" class="plex-link-code" aria-label="Plex link code" role="status"></div>
+        <button id="settings-open-plex-link" type="button">Open plex.tv/link</button>
+        <button id="settings-new-plex-code" type="button">Get a New Code</button>
+      </div>
       <button id="settings-cancel-plex" type="button" hidden>Cancel Plex Sign-in</button>
       <label id="server-label" class="plex-choice">Server<select id="server"></select></label>
       <label id="library-label" class="plex-choice">Music Library<select id="library"></select></label>
@@ -496,32 +508,6 @@
     </label>
     <section>
       <button id="open-header-appearance" type="button">Header Logos &amp; Wordmarks ›</button>
-    </section>
-    <section>
-      <h2>Window Icon</h2>
-      <div id="icon-choices" class="icon-choices">
-        <button type="button" value="prismatic-note" aria-pressed="true"><img src="prismatic-note.ico" alt=""><span>Prismatic Note Light</span></button>
-        <button type="button" value="prismatic-note-dark" aria-pressed="false"><img src="prismatic-note-dark.ico" alt=""><span>Prismatic Note Dark</span></button>
-        <button type="button" value="music-gradient" aria-pressed="false"><img src="music-gradient.ico" alt=""><span>Gradient Note</span></button>
-        <button type="button" value="music-wordmark" aria-pressed="false"><img src="music-wordmark.ico" alt=""><span>Music Wordmark</span></button>
-        <button type="button" value="music-crimson" aria-pressed="false"><img src="music-crimson.ico" alt=""><span>Crimson Note</span></button>
-        <button type="button" value="music-monochrome" aria-pressed="false"><img src="music-monochrome.ico" alt=""><span>Monochrome Note</span></button>
-        <button type="button" value="music-orange" aria-pressed="false"><img src="music-orange.ico" alt=""><span>Retro Orange</span></button>
-        <button type="button" value="music-artists" aria-pressed="false"><img src="music-artists.ico" alt=""><span>Artists Gradient</span></button>
-        <button type="button" value="music-pink" aria-pressed="false"><img src="music-pink.ico" alt=""><span>Pink Note</span></button>
-        <button type="button" value="napster" aria-pressed="false"><img src="napster.ico" alt=""><span>Napster</span></button>
-        <button type="button" value="napster-mono" aria-pressed="false"><img src="napster-mono.ico" alt=""><span>Napster Monochrome</span></button>
-        <button type="button" value="spotify" aria-pressed="false"><img src="spotify.ico" alt=""><span>Spotify</span></button>
-        <button type="button" value="plex" aria-pressed="false"><img src="plex.ico" alt=""><span>Plex</span></button>
-        <button type="button" value="wmp-classic" aria-pressed="false"><img src="wmp-classic.ico" alt=""><span>Windows Media Player 4</span></button>
-        <button type="button" value="media-player-classic" aria-pressed="false"><img src="media-player-classic.ico" alt=""><span>Media Player Classic</span></button>
-        <button type="button" value="wmp-glass" aria-pressed="false"><img src="wmp-glass.ico" alt=""><span>Windows Media Player Glass</span></button>
-        <button type="button" value="vlc-classic" aria-pressed="false"><img src="vlc-classic.ico" alt=""><span>VLC Classic</span></button>
-        <button type="button" value="vlc" aria-pressed="false"><img src="vlc.ico" alt=""><span>VLC</span></button>
-        <button type="button" value="quicktime" aria-pressed="false"><img src="quicktime.ico" alt=""><span>QuickTime</span></button>
-        <button type="button" value="itunes-disc" aria-pressed="false"><img src="itunes-disc.ico" alt=""><span>iTunes Disc</span></button>
-        <button type="button" value="itunes-11" aria-pressed="false"><img src="itunes-11.ico" alt=""><span>iTunes 11</span></button>
-      </div>
     </section>
     <label class="theme-choice">Library Layout
       <select id="library-layout">

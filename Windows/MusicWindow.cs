@@ -57,7 +57,7 @@ namespace MusicRoom
                     assets.Add("/" + entry.FullName, buffer.ToArray());
                 }
             }
-            UseIcon("prismatic-note");
+            UseIcon();
             media = new WindowsMediaService(DesktopBootstrap.Profile, Emit);
             media.GetLosslessDecoder = () =>
             {
@@ -121,10 +121,10 @@ namespace MusicRoom
                 view.Bounds = ClientRectangle;
         }
 
-        void UseIcon(string name)
+        void UseIcon()
         {
             byte[] file;
-            if (!assets.TryGetValue("/" + name + ".ico", out file)) return;
+            if (!assets.TryGetValue("/prismatic-note-dark.ico", out file)) return;
             using (var stream = new MemoryStream(file)) using (var icon = new Icon(stream))
             {
                 var old = dockIcon;
@@ -211,12 +211,7 @@ namespace MusicRoom
                     AppUpdater.Confirm(updateAcknowledgment);
                     updateAcknowledgment = null;
                 }
-                if (action == "icon")
-                {
-                    string choice = WindowsMediaService.Str(request, "choice");
-                    UseIcon(choice);
-                }
-                else if (action == "openFloatingPlayer" || action == "closeFloatingPlayer")
+                if (action == "openFloatingPlayer" || action == "closeFloatingPlayer")
                     BeginInvoke(new Action(() => { if (!closing) SetFloatingPlayer(action == "openFloatingPlayer"); }));
                 else if (action == "dragFloatingPlayer")
                     BeginInvoke(new Action(() => { if (!closing && floatingPlayer) DragFloatingPlayer(); }));

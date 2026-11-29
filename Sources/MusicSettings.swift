@@ -6,6 +6,30 @@ import AppKit
 import UIKit
 #endif
 
+struct PlexLinkCodePrompt: View {
+    let code: String
+    let authorizationURL: URL?
+    var codeSize: CGFloat = 48
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("On your phone or computer, open plex.tv/link and enter this code.")
+            Text(code)
+                .font(.system(size: codeSize, weight: .bold, design: .monospaced))
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .accessibilityLabel("Link code " + code.map(String.init).joined(separator: " "))
+                #if !os(tvOS)
+                .textSelection(.enabled)
+                #endif
+            #if !os(tvOS)
+            if let authorizationURL { Link("Open plex.tv/link", destination: authorizationURL) }
+            #endif
+            ProgressView("Waiting for Plex to link…")
+        }
+    }
+}
+
 enum LiquidGlassColor {
     static let textKey = "LiquidGlassTextColor"
     static let accentKey = "LiquidGlassAccentColor"
@@ -334,8 +358,6 @@ struct MusicSettings: View {
     @Environment(\.dismiss) private var dismiss
     #if os(macOS)
     @EnvironmentObject private var updates: MacAppUpdates
-    #else
-    @State private var showAppIcons = false
     #endif
 
     private var palette: ArtworkPalette? { artworkColors ? library.playingPalette : nil }
@@ -388,13 +410,6 @@ struct MusicSettings: View {
                             Image(systemName: "chevron.right")
                         }
                     }
-                    #if !os(macOS)
-                    Divider()
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("App Icon").font(.headline)
-                        Button("Choose App Icon") { showAppIcons = true }
-                    }
-                    #endif
                     Divider()
                     Picker("Library Layout", selection: $libraryLayout) {
                         ForEach(LibraryLayout.allCases) { layout in
@@ -518,9 +533,6 @@ struct MusicSettings: View {
         #if os(macOS)
         .frame(width: 490, height: 560)
         #endif
-        #if os(iOS) || os(tvOS)
-        .sheet(isPresented: $showAppIcons) { MusicAppIconPicker() }
-        #endif
         .musicSheet(theme)
         .tint(theme.accent(using: palette))
         .preferredColorScheme(theme.scheme)
@@ -564,17 +576,11 @@ struct MusicSettings: View {
             Text("Plex Connection").font(.headline)
             if !library.connected {
                 if library.busy {
-                    #if os(tvOS)
                     if let code = library.linkCode {
-                        Text("On your phone or computer, go to plex.tv/link and enter this code.")
-                        Text(code).font(.title.monospaced())
+                        PlexLinkCodePrompt(code: code, authorizationURL: library.signInURL, codeSize: 32)
                     } else {
                         ProgressView("Connecting…")
                     }
-                    #else
-                    ProgressView("Connecting…")
-                    if let url = library.signInURL { Link("Reopen Plex sign-in", destination: url) }
-                    #endif
                     Button("Cancel", action: library.cancel)
                 } else {
                     Button("Connect Plex", action: library.signIn)

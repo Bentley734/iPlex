@@ -14,7 +14,7 @@ struct MobileMusicRoomApp: App {
                 .tint(theme.accent)
                 .task {
                     library.restore()
-                    await MusicAppIconPicker.resetUnavailableIcon()
+                    await MusicAppIcon.restoreDefault()
                 }
         }
     }
@@ -32,7 +32,6 @@ private struct MusicLibraryScreen: View {
     @AppStorage(LibraryLayout.preferenceKey) private var libraryLayout = LibraryLayout.grid
     @AppStorage(LibraryArtworkSize.preferenceKey) private var libraryArtworkSize = LibraryArtworkSize.medium
     @AppStorage(MiniPlayerStyle.preferenceKey) private var miniPlayerStyle = MiniPlayerStyle.automatic
-    @State private var showAppIcons = false
     @State private var showPlayer = false
     @StateObject private var archiveTransport = ToolDriveTransport()
     @State private var showMiniPlayer = false
@@ -102,7 +101,6 @@ private struct MusicLibraryScreen: View {
         }
         .sheet(isPresented: $showSettings) { MusicSettings(library: library) }
         .sheet(item: $library.playlistEdit) { edit in PlexPlaylistEditor(library: library, edit: edit) }
-        .sheet(isPresented: $showAppIcons) { MusicAppIconPicker() }
         .onChange(of: library.query) { _, _ in
             search?.cancel()
             search = Task {
@@ -129,9 +127,6 @@ private struct MusicLibraryScreen: View {
                 Spacer()
                 Button { showGlobalSearch = true } label: { Image(systemName: "magnifyingglass") }
                     .accessibilityLabel("Search iPlex")
-                    .glassHover()
-                Button { showAppIcons = true } label: { Image(systemName: "app.dashed") }
-                    .accessibilityLabel("App Icon")
                     .glassHover()
                 Button { showSettings = true } label: { Image(systemName: "gearshape") }
                     .accessibilityLabel("Settings")
@@ -231,7 +226,6 @@ private struct MusicLibraryScreen: View {
                 Divider().padding(.vertical, 8)
                 TVRailButton(title: "Search", icon: "magnifyingglass") { showGlobalSearch = true }
                 TVRailButton(title: "Settings", icon: "gearshape") { showSettings = true }
-                TVRailButton(title: "App Icon", icon: "app.dashed") { showAppIcons = true }
                 if library.toolDriveSelected ? archiveTransport.title != nil : library.playingAlbum != nil {
                     Divider().padding(.vertical, 8)
                     TVRailButton(title: "Now Playing", icon: "play.circle") {
@@ -351,14 +345,9 @@ private struct MusicLibraryScreen: View {
             if let message = library.message { Text(message).foregroundStyle(.secondary) }
             if library.busy {
                 if let code = library.linkCode {
-                    Text("On your phone or computer, go to plex.tv/link and enter this code.")
-                    Text(code).font(.system(size: 60, weight: .bold, design: .monospaced))
-                        .accessibilityLabel("Link code " + code.map(String.init).joined(separator: " "))
+                    PlexLinkCodePrompt(code: code, authorizationURL: library.signInURL, codeSize: 60)
                 } else {
-                    ProgressView(library.signInURL == nil ? "Connecting…" : "Waiting for Plex sign-in…")
-                    #if os(iOS)
-                    if let url = library.signInURL { Link("Reopen Plex sign-in", destination: url) }
-                    #endif
+                    ProgressView("Connecting…")
                 }
                 Button("Cancel", action: library.cancel)
             } else if library.connected {

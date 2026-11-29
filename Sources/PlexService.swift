@@ -294,7 +294,7 @@ enum PlexParser {
         case .linkCode:
             let allowed = CharacterSet(charactersIn: "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
             guard pin.code.count == 4, pin.code.unicodeScalars.allSatisfy(allowed.contains) else {
-                throw PlexServiceError("Plex returned an invalid TV link code. Try linking again.")
+                throw PlexServiceError("Plex returned an invalid link code. Try linking again.")
             }
             url = URL(string: "https://plex.tv/link")!
         }
@@ -1058,7 +1058,7 @@ final class PlexService {
         return statusLocked()
     }
 
-    func beginConnection(method: PlexSignInMethod = .browser,
+    func beginConnection(method: PlexSignInMethod = .linkCode,
                          completion: @escaping (Result<PlexAuthorizationSession, Error>) -> Void) {
         lock.lock()
         records.removeAll()
