@@ -40,6 +40,12 @@ Compose BOM 2025.10.01, Activity 1.11.0, Lifecycle 2.9.4, Coil 2.7.0,
 Coroutines 1.10.2, OkHttp 4.12.0, and Media3 1.11.1. Java bytecode targets
 JDK 17; compile and target SDK are 36.
 
+Dependency and plugin resolution use Google's Maven repository and
+[Google Cloud's documented Maven Central mirror](https://docs.cloud.google.com/docs/buildpacks/java#google_cloud_hosted_maven_central_mirror),
+with Maven Central retained as a fallback. This avoids Maven Central HTTP 429
+rate limits seen on shared CI runners. Plugin markers can still resolve from
+the Gradle Plugin Portal. Dependency versions and HTTPS verification are unchanged.
+
 The `prepareToolDriveCatalog` Gradle task copies the current
 `ToolDrive/Mobile/ToolDrive/catalog.json` into generated build assets before
 compilation. The catalog is not duplicated in this source tree.
