@@ -12,6 +12,8 @@ Choose **Settings → Theme → Liquid Glass OLED** for pure black backgrounds a
 
 Download the build for your platform from [GitHub Releases](https://github.com/Bentley734/iPlex/releases).
 
+An Android phone and tablet preview is also available as a separate [development build](Android/README.md). Android builds are tested independently while the stable release workflow continues to publish the four existing platforms together.
+
 To connect your Plex account, choose **Connect Plex** in iPlex. Go to [plex.tv/link](https://plex.tv/link) on your phone or computer and enter the four-character code shown in iPlex. The app connects automatically after approval. If the code expires, choose **Connect Plex** again to get a new one.
 
 - **macOS 14 or later** — Unzip the macOS download and move iPlex to Applications. The build is ad hoc signed.
