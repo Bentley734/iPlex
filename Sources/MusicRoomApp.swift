@@ -15,6 +15,7 @@ struct MusicRoomApp: App {
     var body: some Scene {
         WindowGroup {
             MusicWindow(model: model)
+                .scrollIndicators(.hidden, axes: .vertical)
                 .environmentObject(updates)
                 .frame(minWidth: 780, minHeight: 540)
                 .preferredColorScheme(theme.scheme)
@@ -64,7 +65,6 @@ private struct MusicWindow: View {
     var body: some View {
         ZStack {
             libraryContent
-                .scrollIndicators(.hidden, axes: .vertical)
                 .accessibilityHidden(showNowPlaying)
                 .allowsHitTesting(!showNowPlaying)
                 .disabled(showNowPlaying)

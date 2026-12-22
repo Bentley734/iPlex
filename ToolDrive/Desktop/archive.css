@@ -23,9 +23,11 @@
               var(--iplex-background, transparent) !important;
 }
 :root[data-iplex-archive],
-:root[data-iplex-archive] .filters { scrollbar-width: none; }
+:root[data-iplex-archive] :is(.filters, dialog, .library-content, .plex-content,
+    .listening-history-list, .mac-player-tracks, #mac-eq-panel) { scrollbar-width: none; }
 :root[data-iplex-archive]::-webkit-scrollbar,
-:root[data-iplex-archive] .filters::-webkit-scrollbar { display: none; }
+:root[data-iplex-archive] :is(.filters, dialog, .library-content, .plex-content,
+    .listening-history-list, .mac-player-tracks, #mac-eq-panel)::-webkit-scrollbar { display: none; }
 :root[data-iplex-archive] body {
   color: var(--text);
   font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -65,7 +67,7 @@
   flex: 0 0 auto;
   gap: 7px;
 }
-:root[data-iplex-archive] .iplex-archive-header :is(.theme-picker, .topbar-status) {
+:root[data-iplex-archive] .iplex-archive-header :is(.theme-picker, .topbar-status, #show-updates) {
   display: none !important;
 }
 :root[data-iplex-archive] .iplex-archive-header :is(button, input) {

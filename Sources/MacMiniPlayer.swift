@@ -46,6 +46,7 @@ final class MacMiniPlayer: NSObject, NSWindowDelegate {
                     panel.close()
                 }
             }
+            .scrollIndicators(.hidden, axes: .vertical)
             .preferredColorScheme(style == .classic || style == .desktop98 ? .light : .dark)
         )
         host.sizingOptions = []

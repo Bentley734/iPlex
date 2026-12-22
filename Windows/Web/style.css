@@ -53,8 +53,12 @@ aside { background:var(--panel); padding:25px 18px; display:flex; flex-direction
 .header-mark:is([data-mark="disney-plus-mono"],[data-mark="apple-tv"],[data-mark="apple-tv-classic"]),
 .header-mark[data-mark="white"] { filter:brightness(0) invert(1); }
 #library-navigation { min-height:0; overflow:auto; padding:2px; }
-:is(#library-navigation, #welcome, .content, #movie-details) { scrollbar-width:none; }
-:is(#library-navigation, #welcome, .content, #movie-details)::-webkit-scrollbar { display:none; }
+:is(#library-navigation, #welcome, .content, #movie-details, #downloads-queue,
+    dialog, #header-gallery, #global-search-results, #playlist-editor-choices,
+    .now-playing-scroll, .now-queue-content, #mini-queue-list, #lyrics-lines) { scrollbar-width:none; }
+:is(#library-navigation, #welcome, .content, #movie-details, #downloads-queue,
+    dialog, #header-gallery, #global-search-results, #playlist-editor-choices,
+    .now-playing-scroll, .now-queue-content, #mini-queue-list, #lyrics-lines)::-webkit-scrollbar { display:none; }
 nav { display:grid; gap:6px; }
 #music-sections { margin-top:14px; padding:8px 0 0 10px; border-top:1px solid var(--line); }
 nav button { text-align:left; font-weight:650; border:1px solid transparent; background:transparent; }
