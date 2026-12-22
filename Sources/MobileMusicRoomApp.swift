@@ -10,6 +10,7 @@ struct MobileMusicRoomApp: App {
     var body: some Scene {
         WindowGroup {
             MusicLibraryScreen(library: library)
+                .scrollIndicators(.hidden, axes: .vertical)
                 .preferredColorScheme(theme.scheme)
                 .tint(theme.accent)
                 .task {
@@ -62,7 +63,6 @@ private struct MusicLibraryScreen: View {
     var body: some View {
         ZStack {
             libraryScreen
-                .scrollIndicators(.hidden, axes: .vertical)
                 .accessibilityHidden(showPlayer || showMiniPlayer)
                 .allowsHitTesting(!showPlayer && !showMiniPlayer)
                 #if os(tvOS)
