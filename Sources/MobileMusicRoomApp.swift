@@ -62,6 +62,7 @@ private struct MusicLibraryScreen: View {
     var body: some View {
         ZStack {
             libraryScreen
+                .scrollIndicators(.hidden, axes: .vertical)
                 .accessibilityHidden(showPlayer || showMiniPlayer)
                 .allowsHitTesting(!showPlayer && !showMiniPlayer)
                 #if os(tvOS)
