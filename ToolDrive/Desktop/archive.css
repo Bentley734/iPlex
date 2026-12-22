@@ -22,6 +22,10 @@
   background: linear-gradient(145deg, var(--iplex-wash, transparent), transparent),
               var(--iplex-background, transparent) !important;
 }
+:root[data-iplex-archive],
+:root[data-iplex-archive] .filters { scrollbar-width: none; }
+:root[data-iplex-archive]::-webkit-scrollbar,
+:root[data-iplex-archive] .filters::-webkit-scrollbar { display: none; }
 :root[data-iplex-archive] body {
   color: var(--text);
   font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;

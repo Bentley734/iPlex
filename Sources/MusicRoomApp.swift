@@ -64,6 +64,7 @@ private struct MusicWindow: View {
     var body: some View {
         ZStack {
             libraryContent
+                .scrollIndicators(.hidden, axes: .vertical)
                 .accessibilityHidden(showNowPlaying)
                 .allowsHitTesting(!showNowPlaying)
                 .disabled(showNowPlaying)
