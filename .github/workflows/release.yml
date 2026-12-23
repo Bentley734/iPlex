@@ -6,6 +6,13 @@ on:
       - 'v*.*.*'
   workflow_dispatch:
     inputs:
+      apple_runner:
+        description: Apple runner pool for Xcode 26.3
+        type: choice
+        default: macos-15
+        options:
+          - macos-15
+          - macos-15-intel
       tag:
         description: Stable version tag, such as v0.1.59
         required: true
@@ -108,7 +115,7 @@ jobs:
   apple:
     name: Build ${{ matrix.platform }}
     needs: resolve
-    runs-on: macos-15
+    runs-on: ${{ inputs.apple_runner == 'macos-15-intel' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 50
     strategy:
       fail-fast: false
