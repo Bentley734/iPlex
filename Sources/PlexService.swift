@@ -1013,6 +1013,14 @@ final class PlexService {
     var onStatusChange: StatusHandler?
 
     private static let accountKey = "account"
+    private static let watchScopeKey = "PlexMediaLoginScope"
+    private var loginScope = ""
+
+    // A random per-login identifier keeps playback records separate without persisting a Plex token.
+    var videoWatchScope: String {
+        lock.lock(); defer { lock.unlock() }
+        return loginScope
+    }
     private static let preferredServerKey = "PlexPreferredServer"
     private static let serverKeyPrefix = "server:"
     private let clientIdentifier: String
@@ -1039,6 +1047,10 @@ final class PlexService {
         self.credentials = credentials
         hasAccount = (try? credentials.contains(Self.accountKey)) == true
         phase = hasAccount ? "connected" : "disconnected"
+        if hasAccount {
+            loginScope = UserDefaults.standard.string(forKey: Self.watchScopeKey) ?? UUID().uuidString
+            UserDefaults.standard.set(loginScope, forKey: Self.watchScopeKey)
+        }
     }
 
     deinit { cancelCurrentRequest(notify: false) }
@@ -1107,6 +1119,8 @@ final class PlexService {
                     try self.credentials.setValue(token, for: Self.accountKey)
                     self.lock.lock()
                     self.hasAccount = true
+                    self.loginScope = UUID().uuidString
+                    UserDefaults.standard.set(self.loginScope, forKey: Self.watchScopeKey)
                     self.lock.unlock()
                     self.setPhase("connected", message: "Connected to Plex.")
                     completion(.success(.connected))
@@ -1336,6 +1350,8 @@ final class PlexService {
         }
         lock.lock()
         hasAccount = false
+        loginScope = ""
+        UserDefaults.standard.removeObject(forKey: Self.watchScopeKey)
         records.removeAll()
         libraries = []
         selectedID = nil
@@ -2085,6 +2101,24 @@ extension PlexService {
 }
 
 extension PlexParser {
+    static func iStreamPage(_ data: Data, section: String, expected: String, parent: String?) throws -> IStreamPlexPage {
+        let container = try metadataContainer(data)
+        let rows = try metadataRows(container, sectionID: section)
+        var seen = Set<String>()
+        let entries = rows.compactMap { row -> IStreamPlexRow? in
+            guard let item = videoItem(row, expected: expected), validPlaylistID(item.id),
+                  parent == nil || row["grandparentRatingKey"] == nil || numericIdentifier(row["grandparentRatingKey"]) == parent,
+                  seen.insert(item.id).inserted else { return nil }
+            let aliases = (row["Guid"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+            let ids = aliases + [row["guid"] as? String ?? ""]
+            return IStreamPlexRow(item: item, originalTitle: string(row["originalTitle"], maximum: 400),
+                                  year: integer(row["year"]) ?? (row["originallyAvailableAt"] as? String).flatMap { Int($0.prefix(4)) },
+                                  backdrop: videoArtworkPath(row["art"] as? String), guids: ids)
+        }
+        return IStreamPlexPage(rows: entries, count: (container["Metadata"] as? [[String: Any]])?.count ?? 0,
+                               total: integer(container["totalSize"]))
+    }
+
     static func videoPage(_ data: Data, section: String, expected: String, parent: String?,
                           offset: Int, size: Int) throws -> PlexVideoPage {
         let container = try metadataContainer(data)
@@ -2192,7 +2226,9 @@ extension PlexParser {
                              duration: integer(row["duration"]).flatMap { $0 > 0 ? Double($0) / 1000 : nil },
                              viewOffset: integer(row["viewOffset"]).flatMap { $0 > 0 ? Double($0) / 1000 : nil },
                              played: integer(row["viewCount"]).map { $0 > 0 },
-                             seriesTitle: expected == "episode" ? string(row["grandparentTitle"], maximum: 300) : nil)
+                             seriesTitle: expected == "episode" ? string(row["grandparentTitle"], maximum: 300) : nil,
+                             lastViewedAt: integer(row["lastViewedAt"]), seasonNumber: integer(row["parentIndex"]),
+                             episodeNumber: index)
     }
 
     static func episodePage(_ data: Data, section: String, showID: String) throws -> PlexEpisodePage {
@@ -2266,6 +2302,75 @@ extension PlexService {
             }
         } onCancel: {
             operation.cancel()
+        }
+    }
+
+    func videoProgressItems(server: String, section: String, type: String, ids: [String] = []) async throws -> [PlexVideoItem] {
+        guard ["movie", "episode"].contains(type), PlexParser.validPlaylistID(section),
+              ids.count <= 24, ids.allSatisfy(PlexParser.validPlaylistID) else {
+            throw PlexServiceError("Invalid Plex video selection.")
+        }
+        return try await serverOperation(server: server) { record, base, operation in
+            let path = ids.isEmpty ? "/library/sections/\(section)/all" : "/library/metadata/" + ids.joined(separator: ",")
+            let query: [URLQueryItem] = ids.isEmpty ? [
+                .init(name: "type", value: type == "movie" ? "1" : "4"), .init(name: "inProgress", value: "1"),
+                .init(name: "sort", value: "lastViewedAt:desc"), .init(name: "X-Plex-Container-Start", value: "0"),
+                .init(name: "X-Plex-Container-Size", value: "100")
+            ] : []
+            let request = try self.serverRequest(base: base, path: path, query: query, token: record.token)
+            let data = try operation.fetch(request, limit: 8 * 1024 * 1024, timeout: 8)
+            let page = try PlexParser.videoPage(data, section: section, expected: type, parent: nil, offset: 0, size: 100)
+            return page.items.filter { ids.isEmpty || ids.contains($0.id) }
+        }
+    }
+
+    func reportVideoWatch(server: String, scope: String, record change: VideoWatchRecord,
+                          action: VideoWatchAction) async throws {
+        let key = change.item.id
+        guard PlexParser.validPlaylistID(key), PlexParser.validPlaylistID(change.library),
+              !scope.isEmpty, videoWatchScope == scope else { throw PlexServiceError.canceled }
+        try await serverOperation(server: server) { record, base, operation in
+            guard self.videoWatchScope == scope, self.status.selectedServerID == server else { throw PlexServiceError.canceled }
+            let path: String
+            let method: String
+            let identifier = URLQueryItem(name: "identifier", value: "com.plexapp.plugins.library")
+            var query: [URLQueryItem]
+            switch action {
+            case .dismiss:
+                path = "/actions/removeFromContinueWatching"
+                method = "PUT"
+                query = [.init(name: "ratingKey", value: key)]
+            case .watched, .unwatched:
+                path = action == .watched ? "/:/scrobble" : "/:/unscrobble"
+                method = "GET"
+                query = [identifier, .init(name: "key", value: key)]
+            case .playing, .paused, .stopped:
+                path = "/:/timeline"
+                method = "POST"
+                query = [identifier, .init(name: "ratingKey", value: key),
+                         .init(name: "key", value: "/library/metadata/" + key),
+                         .init(name: "state", value: action.rawValue),
+                         .init(name: "time", value: String(Int((change.seconds * 1_000).rounded())))]
+                if let duration = change.item.duration, duration.isFinite, duration > 0, duration <= 2_592_000 {
+                    query.append(.init(name: "duration", value: String(Int((duration * 1_000).rounded()))))
+                }
+            }
+            var request = try self.serverRequest(base: base, path: path, query: query, token: record.token)
+            request.httpMethod = method
+            _ = try operation.fetch(request, limit: 1024 * 1024, timeout: 8)
+        }
+    }
+
+    // Keep the normal server selection, credential headers, cancellation and response limits for iStream.
+    func iStreamPage(server: String, scope: String, section: String, request: IStreamPlexQuery) async throws -> IStreamPlexPage {
+        guard !scope.isEmpty, scope == videoWatchScope else { throw PlexServiceError.canceled }
+        let target = try request.target(section: section)
+        return try await serverOperation(server: server) { record, base, operation in
+            guard self.videoWatchScope == scope, self.status.selectedServerID == server else { throw PlexServiceError.canceled }
+            let request = try self.serverRequest(base: base, path: target.path, query: target.query, token: record.token)
+            let data = try operation.fetch(request, limit: 8 * 1024 * 1024, timeout: 8)
+            guard self.videoWatchScope == scope, self.status.selectedServerID == server else { throw PlexServiceError.canceled }
+            return try PlexParser.iStreamPage(data, section: section, expected: target.type, parent: target.parent)
         }
     }
 
@@ -2403,8 +2508,10 @@ extension PlexService {
         try await serverOperation(server: server) { record, base, operation in
             let path = "/library/metadata/\(item.id)"
             let request = try self.serverRequest(base: base, path: path, query: [], token: record.token)
-            let metadata = try PlexParser.videoVersions(operation.fetch(request, limit: 8 * 1024 * 1024),
-                                                        section: section, item: item, base: base, token: record.token)
+            let data = try operation.fetch(request, limit: 8 * 1024 * 1024)
+            let metadata = try PlexParser.videoVersions(data, section: section, item: item, base: base, token: record.token)
+            let latest = try PlexParser.videoPage(data, section: section, expected: item.type, parent: nil, offset: 0, size: 1)
+                .items.first { $0.id == item.id }
             let params = ["path": path, "protocol": "hls", "directPlay": "0", "directStream": "0",
                           "videoQuality": "100",
                           "videoResolution": "1920x1080", "maxVideoBitrate": "20000",
@@ -2415,7 +2522,7 @@ extension PlexService {
             let fallback = try self.serverRequest(base: base, path: PlexVideoManifest.prefix + "start.m3u8",
                 query: params.map { URLQueryItem(name: $0.key, value: $0.value) }, token: record.token)
             guard let url = fallback.url else { throw PlexServiceError("Couldn’t prepare Plex video playback.") }
-            return PlexVideoSource(versions: metadata.versions, showID: metadata.showID, transcodeEndpoint: url)
+            return PlexVideoSource(versions: metadata.versions, showID: metadata.showID, transcodeEndpoint: url, metadata: latest)
         }
     }
 

@@ -33,7 +33,8 @@ struct LiveTrack {
 
     func queuedCopy() -> Self {
         Self(number: number, title: title, duration: duration, url: url, artworkPath: artworkPath,
-             artist: artist, album: album, ratingCount: ratingCount, plexID: plexID, format: format)
+             artist: artist, album: album, ratingCount: ratingCount, plexID: plexID,
+             playlistItemID: playlistItemID, format: format)
     }
 
     var summary: [String: Any] {

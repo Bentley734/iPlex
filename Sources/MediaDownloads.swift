@@ -20,6 +20,13 @@ struct OfflineMedia: Codable, Identifiable {
     let detail: String
     let files: [File]
     let added: Date
+    struct VideoLink: Codable {
+        let scope: String
+        let server: String
+        let section: String
+        let item: PlexVideoItem
+    }
+    var videoLink: VideoLink? = nil
 }
 
 private final class MediaDownloadSession: NSObject, URLSessionDownloadDelegate {
@@ -67,6 +74,9 @@ final class MediaDownloads: ObservableObject {
         let title: String
         var duration: Double? = nil
         var format: String? = nil
+        var referer: URL? = nil
+        var publicVideo = false
+        var videoLink: OfflineMedia.VideoLink? = nil
     }
 
     init(directory: URL? = nil) {
@@ -92,12 +102,16 @@ final class MediaDownloads: ObservableObject {
     func cancel() { transfer?.cancel() }
 
     func downloadVideo(service: PlexService, server: String, section: String, item: PlexVideoItem, version: Int? = nil) {
+        let scope = service.videoWatchScope
         start(title: item.title, detail: item.subtitle, kind: item.type == "episode" ? .episode : .movie) {
+            guard !scope.isEmpty, scope == service.videoWatchScope else { throw UpdateError("The Plex account changed.") }
             let resolved = try await service.videoSource(server: server, section: section, item: item)
             let selected = version.flatMap { id in resolved.versions.first { $0.id == id } }
                 ?? (version == nil ? resolved.versions.first(where: { $0.file != nil }) : nil)
             guard let file = selected?.file else { throw UpdateError("No original file is available to download.") }
-            return [Source(url: file.url, title: item.title, format: file.container)]
+            let metadata = resolved.metadata ?? item
+            let link = OfflineMedia.VideoLink(scope: scope, server: server, section: section, item: metadata)
+            return [Source(url: file.url, title: item.title, duration: metadata.duration, format: file.container, videoLink: link)]
         }
     }
 
@@ -144,7 +158,7 @@ final class MediaDownloads: ObservableObject {
                     status = "Downloading \(title) · \(index + 1) of \(sources.count)"
                     let suffix = try Self.fileSuffix(source)
                     let name = "\(index + 1).\(suffix)"
-                    let endpoint = try Self.downloadRequest(source.url)
+                    let endpoint = try Self.request(for: source)
                     let observer = MediaDownloadSession()
                     observer.progress = { [weak self] fraction in
                         let value = (Double(index) + fraction) / Double(sources.count)
@@ -166,7 +180,8 @@ final class MediaDownloads: ObservableObject {
                     try FileManager.default.moveItem(at: temporary, to: staging.appending(path: name))
                     files.append(.init(name: name, title: source.title, duration: source.duration))
                 }
-                let item = OfflineMedia(id: id, kind: job.kind, title: title, detail: job.detail, files: files, added: .now)
+                let item = OfflineMedia(id: id, kind: job.kind, title: title, detail: job.detail, files: files, added: .now,
+                                        videoLink: sources.first?.videoLink)
                 try JSONEncoder().encode(item).write(to: staging.appending(path: "media.json"), options: .atomic)
                 try FileManager.default.moveItem(at: staging, to: folder(id))
                 items.insert(item, at: 0)
@@ -197,13 +212,27 @@ final class MediaDownloads: ObservableObject {
 
     private static func positionKey(_ id: UUID) -> String { "OfflineVideoPosition." + id.uuidString }
 
-    func position(for item: OfflineMedia) -> Double {
-        UserDefaults.standard.double(forKey: Self.positionKey(item.id))
+    func position(for item: OfflineMedia, service: PlexService) -> Double {
+        if let link = item.videoLink {
+            guard link.scope == service.videoWatchScope else { return 0 }
+            if let record = VideoWatchStore.shared.record(server: link.scope + ":" + link.server,
+                                                          library: link.section, id: link.item.id) {
+                return record.canResume ? record.seconds : 0
+            }
+            return link.item.resumeOffset ?? 0
+        }
+        return UserDefaults.standard.double(forKey: Self.positionKey(item.id))
     }
 
-    func rememberPosition(_ seconds: Double, finished: Bool, for item: OfflineMedia) {
+    func rememberPosition(_ seconds: Double, finished: Bool, for item: OfflineMedia, service: PlexService) {
         guard seconds.isFinite else { return }
-        UserDefaults.standard.set(finished || seconds < 5 ? 0 : seconds, forKey: Self.positionKey(item.id))
+        if let link = item.videoLink {
+            guard service.videoWatchScope == link.scope else { return }
+            VideoWatchStore.shared.report(service: service, server: link.server, library: link.section,
+                                          item: link.item, seconds: finished ? 0 : seconds, action: finished ? .watched : .stopped)
+        } else {
+            UserDefaults.standard.set(finished || seconds < 5 ? 0 : seconds, forKey: Self.positionKey(item.id))
+        }
     }
 
     private func folder(_ id: UUID) -> URL { directory.appending(path: id.uuidString, directoryHint: .isDirectory) }
@@ -227,6 +256,17 @@ final class MediaDownloads: ObservableObject {
         }.sorted { $0.added > $1.added }
     }
 
+    private static func request(for source: Source) throws -> URLRequest {
+        guard source.publicVideo else { return try downloadRequest(source.url) }
+        guard source.url.scheme == "https", source.url.host != nil, source.url.user == nil, source.url.password == nil,
+              let ext = source.format, ["mp4", "m4v", "mov", "mkv", "webm", "avi", "mpg", "mpeg"].contains(ext) else {
+            throw UpdateError("This source doesn’t support direct downloads.")
+        }
+        var request = URLRequest(url: source.url)
+        if let ref = source.referer, ref.scheme == "https" { request.setValue(ref.absoluteString, forHTTPHeaderField: "Referer") }
+        return request
+    }
+
     static func downloadRequest(_ source: URL) throws -> URLRequest {
         guard var parts = URLComponents(url: source, resolvingAgainstBaseURL: false),
               parts.scheme == "https", parts.host != nil, parts.user == nil, parts.password == nil,
@@ -242,7 +282,7 @@ final class MediaDownloads: ObservableObject {
 
     private static func fileSuffix(_ source: Source) throws -> String {
         let ext = source.url.pathExtension.lowercased()
-        let suffix = ext.isEmpty ? source.format?.lowercased() ?? "" : ext
+        let suffix = (ext.isEmpty || source.publicVideo) ? source.format?.lowercased() ?? "" : ext
         guard suffix.range(of: #"^[a-z0-9]{2,10}$"#, options: .regularExpression) != nil else {
             throw UpdateError("The original file type is unknown.")
         }
@@ -326,6 +366,7 @@ struct DownloadsBrowser: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
+                        if query.isEmpty { MusicListeningShelf(library: library, offline: true) }
                         ForEach(OfflineMedia.Kind.allCases) { kind in
                             let rows = downloads.items.filter {
                                 $0.kind == kind && (query.isEmpty || "\($0.title) \($0.detail)".localizedCaseInsensitiveContains(query))
@@ -343,7 +384,7 @@ struct DownloadsBrowser: View {
                                             if !item.detail.isEmpty { Text(item.detail).foregroundStyle(.secondary) }
                                         }
                                         Spacer()
-                                        if kind != .music, downloads.position(for: item) >= 5 {
+                                        if kind != .music, downloads.position(for: item, service: library.service) >= 5 {
                                             Label("Resume", systemImage: "play.circle")
                                         } else {
                                             Image(systemName: "play.circle")
@@ -374,8 +415,8 @@ struct DownloadsBrowser: View {
         .sheet(item: $video) { item in
             if let file = item.files.first {
                 OfflineVideoSheet(title: item.title, url: downloads.url(file, in: item),
-                                  startAt: downloads.position(for: item),
-                                  progress: { downloads.rememberPosition($0, finished: $1, for: item) })
+                                  startAt: downloads.position(for: item, service: library.service),
+                                  progress: { downloads.rememberPosition($0, finished: $1, for: item, service: library.service) })
             }
         }
         .confirmationDialog("Remove Download?", isPresented: Binding(
@@ -394,11 +435,13 @@ struct DownloadsBrowser: View {
     }
 }
 
-private struct OfflineVideoSheet: View {
+struct OfflineVideoSheet: View {
     let title: String
     let url: URL
     let startAt: Double
     let progress: (Double, Bool) -> Void
+    var streamReferer: URL? = nil
+    var streamAudioLanguage: String? = nil
     @Environment(\.dismiss) private var dismiss
     @AppStorage(VideoSubtitleMode.preferenceKey) private var subtitles = VideoSubtitleMode.off
     @State private var failure = false
@@ -412,16 +455,20 @@ private struct OfflineVideoSheet: View {
                 Text(title).font(.headline).lineLimit(1)
                 Spacer()
                 #if os(macOS)
+                Button("Picture in Picture", systemImage: "pip") {
+                    presentation.show(.floating, title: title)
+                }
                 Button("Fullscreen", systemImage: "arrow.up.left.and.arrow.down.right") {
                     presentation.show(.fullscreen, title: title)
                 }
                 #endif
                 Button("Done") { dismiss() }
             }.padding()
-            if failure { ContentUnavailableView("Unable to Play Download", systemImage: "exclamationmark.triangle") }
+            if failure { ContentUnavailableView(url.isFileURL ? "Unable to Play Download" : "Unable to Play Stream", systemImage: "exclamationmark.triangle") }
             else {
                 NativeVideoPlayer(url: url, startAt: startAt, subtitleMode: subtitles, progress: progress,
-                                  fallback: nil, onFailure: { failure = true })
+                                  fallback: nil, onFailure: { failure = true },
+                                  streamReferer: streamReferer, streamAudioLanguage: streamAudioLanguage)
                 #if os(macOS)
                 .environment(\.macVideoPresentation, presentation)
                 #endif

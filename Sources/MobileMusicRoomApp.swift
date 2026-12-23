@@ -112,7 +112,7 @@ private struct MusicLibraryScreen: View {
     }
 
     private var browseRoute: [String] {
-        if library.toolDriveSelected || library.downloadsSelected { return [library.activeSection.rawValue] }
+        if library.toolDriveSelected || library.downloadsSelected || library.iStreamSelected { return [library.activeSection.rawValue] }
         if let videoSection { return [videoSection.rawValue] }
         return ["music", library.libraryID, library.kind.rawValue, library.selectedGroup?.id ?? "", library.selectedDetail?.id ?? ""]
     }
@@ -183,6 +183,11 @@ private struct MusicLibraryScreen: View {
                 .musicGlass(theme, radius: 22)
                 .clipShape(.rect(cornerRadius: 22))
                 .padding(.horizontal, 12)
+        } else if library.iStreamSelected {
+            IStreamSection(library: library, openSettings: { showSettings = true })
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .musicGlass(theme, radius: 22)
+                .padding(.horizontal, 12)
         } else if library.downloadsSelected {
             DownloadsBrowser(library: library)
         } else if let videoSection, !library.serverID.isEmpty {
@@ -222,8 +227,9 @@ private struct MusicLibraryScreen: View {
                 ForEach(library.serverID.isEmpty ? [] : library.visibleVideoKinds) { kind in
                     tvSection(HeaderBrandSection(video: kind), icon: kind.icon) { library.selectVideoSection(kind) }
                 }
-                tvSection(.downloads, icon: "arrow.down.circle", action: library.selectDownloads)
                 tvSection(.toolDrive, icon: "waveform", action: library.selectToolDrive)
+                tvSection(.downloads, icon: "arrow.down.circle", action: library.selectDownloads)
+                tvSection(.iStream, icon: "play.rectangle.on.rectangle", action: library.selectIStream)
                 Divider().padding(.vertical, 8)
                 TVRailButton(title: "Search", icon: "magnifyingglass") { showGlobalSearch = true }
                 TVRailButton(title: "Settings", icon: "gearshape") { showSettings = true }
@@ -330,6 +336,7 @@ private struct MusicLibraryScreen: View {
             }
             sectionTab(.music, icon: "music.note") { library.selectVideoSection(nil) }
             sectionTab(.downloads, icon: "arrow.down.circle", action: library.selectDownloads)
+            sectionTab(.iStream, icon: "play.rectangle.on.rectangle", action: library.selectIStream)
         }
         .buttonStyle(.bordered)
         .padding(.horizontal, 20).padding(.vertical, 8)
@@ -402,6 +409,7 @@ private struct MusicLibraryScreen: View {
                 if let album = library.selectedDetail { albumDetails(album) }
                 else {
                     if library.selectedGroup == nil && library.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        MusicListeningShelf(library: library)
                         PinnedMusicShelf(library: library) { search?.cancel(); library.open($0) }
                     }
                     if let artist = library.selectedGroup {

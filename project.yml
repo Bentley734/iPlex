@@ -19,6 +19,8 @@ targets:
       - path: ToolDrive/Mobile/ToolDrive
         type: folder
         buildPhase: resources
+      - path: Windows/IStream/AnimeSources.json
+        buildPhase: resources
       - path: Assets/VideoLAN-SOURCE.txt
         buildPhase: resources
       - path: Assets/VideoLAN-LICENSE.txt
@@ -62,6 +64,8 @@ targets:
       - path: ToolDrive/Mobile/Metal/tvOS
       - path: ToolDrive/Mobile/ToolDrive
         type: folder
+        buildPhase: resources
+      - path: Windows/IStream/AnimeSources.json
         buildPhase: resources
       - path: Assets/VideoLAN-SOURCE.txt
         buildPhase: resources

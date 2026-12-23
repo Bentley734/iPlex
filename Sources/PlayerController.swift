@@ -326,7 +326,8 @@ final class PlayerController {
             guard track.duration == nil || (track.duration!.isFinite && track.duration! >= 0 && track.duration! <= 24 * 60 * 60) else {
                 throw UpdateError("A library track duration is invalid.")
             }
-            return LiveTrack(number: track.number, title: title, duration: track.duration, url: url)
+            return LiveTrack(number: track.number, title: title, duration: track.duration, url: url,
+                             artist: track.artist, id: track.id)
         }
     }
 
@@ -344,7 +345,7 @@ final class PlayerController {
             guard let self, !additions.isEmpty, !self.tracks.isEmpty else { return }
             self.adoptQueuedItem()
             let position = playNext ? self.index + 1 : self.tracks.count
-            self.tracks.insert(contentsOf: additions.map { $0.queuedCopy() }, at: position)
+            self.tracks.insert(contentsOf: additions, at: position)
             self.queueDidChange()
         }
     }
@@ -743,6 +744,8 @@ final class PlayerController {
         }
         if let showID = showID { event["showID"] = showID }
         if let sourceID = sourceID { event["sourceID"] = sourceID }
+        event["listeningReady"] = status == "finished" || (!preparingAudioMix && activeItem?.status == .readyToPlay &&
+            player.currentItem === activeItem && retryWork == nil)
         onStateChange?(event)
     }
 

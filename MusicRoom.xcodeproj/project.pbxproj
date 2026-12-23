@@ -31,6 +31,7 @@
 		2E4242D55B3F8D1593C2A0DD /* PlexService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 790F4BA73F153291A9504706 /* PlexService.swift */; };
 		2F7B05532D59401224593621 /* AudioAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED8702E61EE0F31C7677EC30 /* AudioAnalysis.swift */; };
 		302A4395B55B8B0627800F4D /* VideoLAN-SOURCE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 72754B9270BC4C0CFEE4A941 /* VideoLAN-SOURCE.txt */; };
+		7AD0BF4CE2AC21F33613770E /* AnimeSources.json in Resources */ = {isa = PBXBuildFile; fileRef = C38ABCD0556CF5CEF60747DD /* AnimeSources.json */; };
 		30FB9912CFC98B40FC532C8F /* MacVideoPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF714F069BFA8BAE334EE31F /* MacVideoPresentation.swift */; };
 		35BFE8815C14CE85F8CBC1AF /* CatalogFilters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57C1069E561396E8408C4EFA /* CatalogFilters.swift */; };
 		36875384EA443F8BF7BB95FD /* GlobalLibrarySearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA7664D59D65ABDB49AA33D6 /* GlobalLibrarySearch.swift */; };
@@ -67,6 +68,7 @@
 		5C0D157DFEB8B0A98AA1879E /* ArchiveStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4CFDD76F8DC8019AE8E5222 /* ArchiveStore.swift */; };
 		614CA070E7014A7C66698623 /* MacMiniPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE3A4685EF46B49FB6B22D90 /* MacMiniPlayer.swift */; };
 		6399573E99B6264BFA63F0EF /* VideoLAN-SOURCE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 72754B9270BC4C0CFEE4A941 /* VideoLAN-SOURCE.txt */; };
+		34A7C8E6E812A993B9B765BA /* AnimeSources.json in Resources */ = {isa = PBXBuildFile; fileRef = C38ABCD0556CF5CEF60747DD /* AnimeSources.json */; };
 		64E47D44C5DB9B09E0AC17E7 /* MobileAppIconPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75781DA236B2384F586B0575 /* MobileAppIconPicker.swift */; };
 		65E4EC4A96B6D8315CFE735F /* ArchiveWallpaper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98840BB4D2D96BEA35B453B9 /* ArchiveWallpaper.swift */; };
 		66D831237EA3E508723100E1 /* LibraryModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C69FD3E93908A0408008D345 /* LibraryModel.swift */; };
@@ -107,6 +109,9 @@
 		AAF9B4BC379E24A631ED8D0D /* TVKaleidoscopeSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA95B8C22D26F273C6476DD1 /* TVKaleidoscopeSurface.swift */; };
 		AD0027C3EA6B7D84AD57F90D /* ClickWheelPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2DA695E5F978CFBEDD54C3D /* ClickWheelPlayer.swift */; };
 		AD96252D7ED6ED6CE1A3368C /* VideoWatchStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2039AEF6F237EEFE851F5A1 /* VideoWatchStore.swift */; };
+		E4CEE0A87BB93689859ABFCA /* IStreamSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63870F2A040A13AFB326B760 /* IStreamSection.swift */; };
+		08D68ABCF709FAC4B0BCEB05 /* IStreamPlex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 814638AA5C9ACCD87F62E2FC /* IStreamPlex.swift */; };
+		E2DCC792729F45E1A62A363D /* IStreamProviders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F774F074BFB5397B35882E7 /* IStreamProviders.swift */; };
 		AFF18AC279DDCC25E54C7F9C /* TVBackgroundTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8B43425C6A64C40B6762686 /* TVBackgroundTransfer.swift */; };
 		B0BBD7ED21A32E626ECC7A08 /* AlbumCoverCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6581BBFF504F8BAA5B38470 /* AlbumCoverCache.swift */; };
 		B14DB919AF1E5EA88CF12FE5 /* AudioAnalysis.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED8702E61EE0F31C7677EC30 /* AudioAnalysis.swift */; };
@@ -125,6 +130,9 @@
 		C0F0713CDBB0212EBBDFA09D /* LibraryModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C69FD3E93908A0408008D345 /* LibraryModel.swift */; };
 		C284DBCED45CCE762D0F6D1D /* ArchiveStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4CFDD76F8DC8019AE8E5222 /* ArchiveStore.swift */; };
 		C5010D1FF9F009AF00F040A6 /* VideoWatchStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2039AEF6F237EEFE851F5A1 /* VideoWatchStore.swift */; };
+		91276A8C5897E6EDD4AC26FD /* IStreamSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63870F2A040A13AFB326B760 /* IStreamSection.swift */; };
+		50EB36FF7A2B68E647B9CA5B /* IStreamPlex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 814638AA5C9ACCD87F62E2FC /* IStreamPlex.swift */; };
+		C2E6286D126B6CAA9ECEF2B4 /* IStreamProviders.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F774F074BFB5397B35882E7 /* IStreamProviders.swift */; };
 		C807279C131DCDCE259BF62E /* TVFilamentSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 994231CC3E59AB0C48302065 /* TVFilamentSurface.swift */; };
 		CA4A8FAC314CFAA64D4B8846 /* HeaderAppearanceSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B02B61B6F8ED3DD10CA6C591 /* HeaderAppearanceSettings.swift */; };
 		CCB98FB3410726E5C21B20C2 /* PlexView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2D8D6D54E6232361B6D546B /* PlexView.swift */; };
@@ -229,6 +237,7 @@
 		6C780AA4CF17CC09BC5ABE45 /* PlexService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlexService.swift; sourceTree = "<group>"; };
 		6D3865D7A65EBE4D423C5065 /* TVTunnelSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVTunnelSurface.swift; sourceTree = "<group>"; };
 		72754B9270BC4C0CFEE4A941 /* VideoLAN-SOURCE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "VideoLAN-SOURCE.txt"; sourceTree = "<group>"; };
+		C38ABCD0556CF5CEF60747DD /* AnimeSources.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = AnimeSources.json; path = ../Windows/IStream/AnimeSources.json; sourceTree = "<group>"; };
 		75781DA236B2384F586B0575 /* MobileAppIconPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileAppIconPicker.swift; sourceTree = "<group>"; };
 		790F4BA73F153291A9504706 /* PlexService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlexService.swift; sourceTree = "<group>"; };
 		7AAE84EB4B19D4FAFFB1819D /* ToolDriveArchiveView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolDriveArchiveView.swift; sourceTree = "<group>"; };
@@ -245,6 +254,9 @@
 		A01FF8E43B6C80BBAEE5E8F6 /* MobileLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileLibrary.swift; sourceTree = "<group>"; };
 		A0B6189D5420E12F096AED5C /* MusicAppIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicAppIcon.swift; sourceTree = "<group>"; };
 		A2039AEF6F237EEFE851F5A1 /* VideoWatchStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VideoWatchStore.swift; sourceTree = "<group>"; };
+		63870F2A040A13AFB326B760 /* IStreamSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IStreamSection.swift; sourceTree = "<group>"; };
+		814638AA5C9ACCD87F62E2FC /* IStreamPlex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IStreamPlex.swift; sourceTree = "<group>"; };
+		8F774F074BFB5397B35882E7 /* IStreamProviders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IStreamProviders.swift; sourceTree = "<group>"; };
 		A2D8D6D54E6232361B6D546B /* PlexView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlexView.swift; sourceTree = "<group>"; };
 		A5FD29343DF8F67713D13B64 /* iOS.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = iOS.xcassets; sourceTree = "<group>"; };
 		A7C3DEA02512BD0C8E406A0F /* MusicGenreList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MusicGenreList.swift; sourceTree = "<group>"; };
@@ -361,6 +373,7 @@
 				295A13765A52602FCE1765AD /* music-wordmarks.png */,
 				20DA8624C5A602D1F228302A /* VideoLAN-LICENSE.txt */,
 				72754B9270BC4C0CFEE4A941 /* VideoLAN-SOURCE.txt */,
+				C38ABCD0556CF5CEF60747DD /* AnimeSources.json */,
 				F185419F294F55DB3C3CAE00 /* wordmark.png */,
 			);
 			path = Assets;
@@ -491,6 +504,9 @@
 				4B9EC5A7497EDD55DA931FB6 /* TVNavigation.swift */,
 				B231419E2817C1F973377DD4 /* VideoDetailsPage.swift */,
 				A2039AEF6F237EEFE851F5A1 /* VideoWatchStore.swift */,
+				63870F2A040A13AFB326B760 /* IStreamSection.swift */,
+				814638AA5C9ACCD87F62E2FC /* IStreamPlex.swift */,
+				8F774F074BFB5397B35882E7 /* IStreamProviders.swift */,
 			);
 			path = Sources;
 			sourceTree = "<group>";
@@ -625,6 +641,7 @@
 				38F439CF3FC372B6BB106E1E /* ToolDrive in Resources */,
 				9959D287B0EF37D30FBA83FB /* VideoLAN-LICENSE.txt in Resources */,
 				302A4395B55B8B0627800F4D /* VideoLAN-SOURCE.txt in Resources */,
+				7AD0BF4CE2AC21F33613770E /* AnimeSources.json in Resources */,
 				93D79DBF914029D9676C6472 /* iOS.xcassets in Resources */,
 				8024073E1FFD024E4705DA44 /* music-wordmarks.png in Resources */,
 				0963354B7A8E8B7AC7C52E61 /* wordmark.png in Resources */,
@@ -640,6 +657,7 @@
 				82621AE7CE4C7B347586D4CC /* ToolDrive in Resources */,
 				B3454E96260F2C14C2E75C3E /* VideoLAN-LICENSE.txt in Resources */,
 				6399573E99B6264BFA63F0EF /* VideoLAN-SOURCE.txt in Resources */,
+				34A7C8E6E812A993B9B765BA /* AnimeSources.json in Resources */,
 				BBE1D9643AC04B20AAFE1C47 /* music-wordmarks.png in Resources */,
 				B9FA1CBBF9218AE47683AD83 /* tvOS.xcassets in Resources */,
 				E1361EFA7954A2385E8B461A /* wordmark.png in Resources */,
@@ -684,6 +702,9 @@
 				559F2534C6897DF20AAC1E02 /* Track.swift in Sources */,
 				09FA5229CA9B1AB6B34BD1B9 /* VideoDetailsPage.swift in Sources */,
 				AD96252D7ED6ED6CE1A3368C /* VideoWatchStore.swift in Sources */,
+				E4CEE0A87BB93689859ABFCA /* IStreamSection.swift in Sources */,
+				08D68ABCF709FAC4B0BCEB05 /* IStreamPlex.swift in Sources */,
+				E2DCC792729F45E1A62A363D /* IStreamProviders.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -793,6 +814,9 @@
 				A69490A6AD7CB4C928AF43CD /* Track.swift in Sources */,
 				19C8471EF369CE7BD555B960 /* VideoDetailsPage.swift in Sources */,
 				C5010D1FF9F009AF00F040A6 /* VideoWatchStore.swift in Sources */,
+				91276A8C5897E6EDD4AC26FD /* IStreamSection.swift in Sources */,
+				50EB36FF7A2B68E647B9CA5B /* IStreamPlex.swift in Sources */,
+				C2E6286D126B6CAA9ECEF2B4 /* IStreamProviders.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

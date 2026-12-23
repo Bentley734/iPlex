@@ -423,7 +423,7 @@ enum HeaderMarkSize: String, CaseIterable, Identifiable {
 }
 
 enum HeaderBrandSection: String, CaseIterable, Identifiable {
-    case movies, television, toolDrive, music, downloads
+    case movies, television, toolDrive, music, downloads, iStream
 
     init(video: PlexVideoKind?) {
         switch video {
@@ -439,12 +439,13 @@ enum HeaderBrandSection: String, CaseIterable, Identifiable {
         case .music: "Music"
         case .toolDrive: "Tool Drive"
         case .downloads: "Downloads"
+        case .iStream: "iStream"
         case .movies: PlexVideoKind.movies.title
         case .television: PlexVideoKind.television.title
         }
     }
 
-    var supportsVideoBranding: Bool { self == .movies || self == .television }
+    var supportsVideoBranding: Bool { self == .movies || self == .television || self == .iStream }
 
     func preferenceKey(_ base: String) -> String {
         self == .music ? base : "\(base).\(rawValue)"

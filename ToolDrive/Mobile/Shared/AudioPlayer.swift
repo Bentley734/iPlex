@@ -12,7 +12,7 @@ final class AudioPlayer: ObservableObject {
     }
 
     struct ResumePoint: Codable, Equatable {
-        enum Source: Codable, Equatable {
+        enum Source: Codable, Hashable {
             case archive(show: Int, source: Int)
             case plex(show: Int, source: Int)
             case library(UUID)
@@ -24,6 +24,7 @@ final class AudioPlayer: ObservableObject {
         let trackTitle: String
         let seconds: Double
         var completedTracks: Int? = nil
+        var scope: String? = nil
     }
 
     @Published private(set) var phase = Phase.idle
@@ -39,7 +40,24 @@ final class AudioPlayer: ObservableObject {
     @Published private(set) var equalizerAvailable: Bool?
     @Published var isExpanded = false
 
-    @Published private(set) var resumePoint: ResumePoint?
+    @Published private var savedRecordings: [ResumePoint] = []
+    private var dismissed = false
+    private var recordingScope: String?
+
+    private var plexScope: String? {
+        guard let login = defaults.string(forKey: "PlexMediaLoginScope"),
+              let server = defaults.string(forKey: "PlexPreferredServer"),
+              let library = defaults.string(forKey: "ToolDrivePlexLibrary." + server) else { return nil }
+        return login + "." + server + "." + library
+    }
+
+    var listeningPoints: [ResumePoint] {
+        let scope = plexScope
+        return Array(savedRecordings.filter { point in
+            if case .plex = point.source { return scope != nil && point.scope == scope }
+            return true
+        }.prefix(12))
+    }
 
     private let transport = AVQueuePlayer()
     private var startupRetry: Task<Void, Never>?
@@ -80,10 +98,13 @@ final class AudioPlayer: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        if let data = defaults.data(forKey: "resumeRecording"),
-           let saved = try? JSONDecoder().decode(ResumePoint.self, from: data),
-           saved.seconds.isFinite, saved.seconds >= 0 {
-            resumePoint = saved
+        if let data = defaults.data(forKey: "listeningRecordings"),
+           let rows = try? JSONDecoder().decode([ResumePoint].self, from: data) {
+            savedRecordings = rows.filter { $0.seconds.isFinite && (0...86_400).contains($0.seconds) }
+        } else if let data = defaults.data(forKey: "resumeRecording"),
+                  let saved = try? JSONDecoder().decode(ResumePoint.self, from: data),
+                  saved.seconds.isFinite, (0...86_400).contains(saved.seconds) {
+            savedRecordings = [saved]
         }
         itemChangeObservation = transport.observe(\.currentItem, options: [.new]) { [weak self] _, _ in
             Task { @MainActor in self?.adoptQueuedItem() }
@@ -135,8 +156,8 @@ final class AudioPlayer: ObservableObject {
         resolve(show: show, source: source, version: version, plex: plex, trackNumber: number)
     }
 
-    func resumeLastShow(archive: ArchiveStore, library: MobileLibrary, plex: MobilePlex) async {
-        guard let point = resumePoint else { return }
+    func resumeShow(_ point: ResumePoint, archive: ArchiveStore, library: MobileLibrary, plex: MobilePlex) async {
+        guard listeningPoints.contains(point) else { return }
         switch point.source {
         case let .archive(showID, sourceID), let .plex(showID, sourceID):
             guard let show = archive.shows.first(where: { $0.id == showID }),
@@ -151,7 +172,7 @@ final class AudioPlayer: ObservableObject {
             resolve(show: show, source: source, version: version, plex: server, resumePoint: point)
         case .library(let id):
             await library.load()
-            guard resumePoint == point else { return }
+            guard listeningPoints.contains(point) else { return }
             guard let record = library.records.first(where: { $0.id == id }) else {
                 fail("This recording is no longer in the Library.")
                 isExpanded = true
@@ -175,6 +196,8 @@ final class AudioPlayer: ObservableObject {
         cancelResolution()
         clearItem()
         recordingShowID = show.id
+        recordingScope = plex == nil ? nil : plexScope
+        dismissed = false
         recordingSource = plex == nil ? .archive(show: show.id, source: source.id) : .plex(show: show.id, source: source.id)
         equalizer = .flat
         audio = []
@@ -238,6 +261,8 @@ final class AudioPlayer: ObservableObject {
         clearItem()
         retryLive = nil
         recordingShowID = archiveShowID
+        recordingScope = nil
+        dismissed = false
         recordingSource = libraryID.map { .library($0) }
         sourceID = nil
         equalizer = .flat
@@ -595,27 +620,38 @@ final class AudioPlayer: ObservableObject {
               phase != .finished && phase != .failed else { return }
         let seconds = item.currentTime().seconds
         guard seconds.isFinite, seconds >= 0 else { return }
-        if seconds < 1, index == 0, resumePoint?.source != source { return }
+        guard !dismissed, seconds <= 86_400 else { return }
+        if case .plex = source, recordingScope == nil || recordingScope != plexScope { return }
+        let previous = savedRecordings.first { $0.source == source && $0.scope == recordingScope }
+        if seconds < 1, index == 0, previous == nil { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard force || now - lastCheckpoint >= 5 else { return }
         let track = audio[index]
         let point = ResumePoint(source: source, title: collection, context: context,
-                                trackNumber: track.number, trackTitle: track.title, seconds: seconds, completedTracks: completedTracks)
+                                trackNumber: track.number, trackTitle: track.title, seconds: seconds,
+                                completedTracks: completedTracks, scope: recordingScope)
         lastCheckpoint = now
-        guard point != resumePoint else { return }
-        guard let data = try? JSONEncoder().encode(point) else { return }
-        defaults.set(data, forKey: "resumeRecording")
-        resumePoint = point
+        guard point != previous else { return }
+        var rows = savedRecordings.filter { $0.source != source || $0.scope != recordingScope }
+        rows.insert(point, at: 0)
+        storeRecordings(Array(rows.prefix(24)))
+    }
+
+    private func storeRecordings(_ points: [ResumePoint]) {
+        guard let data = try? JSONEncoder().encode(points) else { return }
+        defaults.set(data, forKey: "listeningRecordings")
+        defaults.removeObject(forKey: "resumeRecording")
+        savedRecordings = points
     }
 
     private func clearCompletedProgress() {
-        guard let recordingSource, resumePoint?.source == recordingSource else { return }
-        clearResumePoint()
+        guard let source = recordingSource else { return }
+        storeRecordings(savedRecordings.filter { $0.source != source || $0.scope != recordingScope })
     }
 
-    func clearResumePoint() {
-        defaults.removeObject(forKey: "resumeRecording")
-        resumePoint = nil
+    func dismissRecording(_ point: ResumePoint) {
+        if point.source == recordingSource && point.scope == recordingScope { dismissed = true }
+        storeRecordings(savedRecordings.filter { $0.source != point.source || $0.scope != point.scope })
     }
 
     private func detachProcessing() {

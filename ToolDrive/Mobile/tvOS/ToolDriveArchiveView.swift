@@ -163,27 +163,7 @@ private struct TVCatalogView: View {
                 .focusSection()
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: archive.home.density == .compact ? 10 : 16) {
-                        if !player.isVisible, let saved = player.resumePoint {
-                            HStack(spacing: 12) {
-                                Button {
-                                    Task { await player.resumeLastShow(archive: archive, library: library, plex: plex) }
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Label("Resume a Show", systemImage: "play.circle.fill")
-                                        ArchiveScrollingTitle(saved.title, active: false).font(.caption)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                .accessibilityIdentifier("tv.resumeShow")
-                                Button {
-                                    player.clearResumePoint()
-                                    menuFocused = true
-                                } label: { Image(systemName: "xmark") }
-                                .accessibilityLabel("Clear saved playback position")
-                                .accessibilityIdentifier("tv.clearResumeShow")
-                            }
-                            .buttonStyle(.bordered)
-                        }
+                        ArchiveListeningShelf()
                         if archive.home.showStats { HomeArchiveStats() }
                         OnThisDayCard { path.append(.show($0.id)) }
                         if archive.isLoading && archive.shows.isEmpty {
