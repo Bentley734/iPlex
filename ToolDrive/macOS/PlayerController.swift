@@ -274,9 +274,9 @@ final class PlayerController {
         }
     }
 
-    func loadArchiveAlbum(_ tracks: [LiveTrack], title: String, startTrack: Int) {
+    func loadArchiveAlbum(_ tracks: [LiveTrack], title: String, startTrack: Int, resume: DesktopResumePosition? = nil) {
         onMain { [weak self] in
-            self?.loadPreparedTracks(tracks, collection: title, startTrack: startTrack, autoplay: true)
+            self?.loadPreparedTracks(tracks, collection: title, startTrack: startTrack, autoplay: true, resume: resume)
         }
     }
 
@@ -495,7 +495,8 @@ final class PlayerController {
 
     private func openTrack(autoplay: Bool, resume: DesktopResumePosition?) {
         if let resume {
-            guard tracks.indices.contains(resume.index), tracks[resume.index].title == resume.title else {
+            guard tracks.indices.contains(resume.index), tracks[resume.index].title == resume.title,
+                  resume.trackNumber == nil || tracks[resume.index].number == resume.trackNumber else {
                 clearItemObservers()
                 player.removeAllItems()
                 fail("The saved track has changed. Open the recording to choose a track.")
@@ -772,9 +773,10 @@ final class PlayerController {
         return value.isFinite && value >= 0 ? value : nil
     }
 }
-struct DesktopResumePosition {
+struct DesktopResumePosition: Codable {
     let index: Int
     let title: String
     let seconds: Double
     var completedTracks = 0
+    var trackNumber: Int? = nil
 }
