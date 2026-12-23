@@ -137,7 +137,7 @@ def main():
         def embed(file, name):
             flags.append(f"/resource:{file},Desktop.{name}")
         for reference in ("mscorlib", "System", "System.Core", "System.Drawing", "System.Windows.Forms",
-                          "System.Web.Extensions", "System.Net.Http", "System.Security",
+                          "System.Web", "System.Web.Extensions", "System.Net.Http", "System.Security",
                           "System.IO.Compression", "System.Xml"):
             flags.append("/reference:" + str(args.references / (reference + ".dll")))
         with ZipFile(args.sdk) as sdk:
@@ -199,7 +199,9 @@ def main():
         command = [str(args.compiler)]
         if args.compiler.suffix == ".dll":
             command.insert(0, os.environ.get("DOTNET_HOST_PATH", "dotnet"))
-        sources = sorted(ROOT.glob("*.cs")) + sorted(tool_drive.glob("*.cs"))
+        istream = ROOT / "IStream"
+        flags.append(f"/resource:{istream / 'AnimeSources.json'},IStream.AnimeSources.json")
+        sources = sorted(ROOT.glob("*.cs")) + sorted(istream.glob("*.cs")) + sorted(tool_drive.glob("*.cs"))
         subprocess.run(command + flags + [str(p) for p in sources], check=True)
         with ZipFile(args.output / "iPlex.Windows.zip", "w", ZIP_DEFLATED) as bundle:
             bundle.write(args.output / "iPlex.exe", "iPlex.exe")

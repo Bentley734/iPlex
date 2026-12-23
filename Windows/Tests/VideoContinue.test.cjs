@@ -22,7 +22,8 @@ class Element {
   setAttribute(name, value) { this[name] = value; }
   removeAttribute(name) { delete this[name]; }
   getAttribute(name) { return this[name]; }
-  toggleAttribute() {}
+  toggleAttribute(name, on) { if (on) this[name] = ''; else delete this[name]; }
+  getBoundingClientRect() { return this.bounds || {left:220,top:10,width:760,height:630}; }
   contains(node) { return this.children.includes(node); }
   querySelector() { return new Element(); }
   querySelectorAll() { return []; }
@@ -38,17 +39,19 @@ class Element {
   focus() {}
 }
 
-function setup() {
-  const nodes = new Map(), messages = [], prefs = new Map();
+function setup(initialSection) {
+  const nodes = new Map(), messages = [], prefs = new Map(), events = {};
+  if (initialSection) prefs.set('musicroom-last-video-section', initialSection);
   const get = id => {
     if (!nodes.has(id)) nodes.set(id, new Element(id));
     return nodes.get(id);
   };
   const root = {
-    document:{getElementById:get, createElement:() => new Element(), documentElement:new Element(), addEventListener() {}},
+    innerWidth:1000, innerHeight:700,
+    document:{querySelector:() => [...nodes.values()].find(node => node.open), getElementById:get, createElement:() => new Element(), documentElement:new Element(), addEventListener() {}},
     chrome:{webview:{postMessage:message => messages.push(message)}},
-    addEventListener() {}, interfaceMotion:{show() {}}, windowsPlayback:{action() {}},
-    localStorage:{getItem:key => prefs.get(key), setItem:(key,value) => prefs.set(key,value), removeItem:key => prefs.delete(key)},
+    addEventListener(name, callback) { events[name] = callback; }, interfaceMotion:{show() {}}, windowsPlayback:{action() {}},
+    localStorage:{getItem:key => prefs.get(key) ?? null, setItem:(key,value) => prefs.set(key,value), removeItem:key => prefs.delete(key)},
     Option:class {}, ResizeObserver:class {observe() {}}, MutationObserver:class {observe() {}},
     clearInterval() {}, clearTimeout() {}, setTimeout() {}, setInterval() {}
   };
@@ -66,8 +69,51 @@ function setup() {
     root.plexVideoSource({id, hls:url, watch:row, direct:[{url, index:0, mime:'video/mp4', canNative:native}]});
     return id;
   }
-  return {root, get, messages, last, snapshots, cards, play};
+  return {root, get, messages, last, snapshots, cards, play, events, prefs};
 }
+
+test('iStream works without Plex, remembers navigation and yields its panel to dialogs and other sections', () => {
+  const {root,get,last,events,prefs} = setup('istream');
+  root.plexVideoState({});
+  events.DOMContentLoaded();
+  assert.equal(get('istream')['aria-pressed'], 'true');
+  assert.equal(get('music')['aria-pressed'], 'false');
+  assert.equal(get('music-sections').hidden, true);
+  assert.equal(get('istream-panel').hidden, false);
+  assert.equal(last('iStreamPanel').left, 2200);
+  assert.equal(last('iStreamPanel').height, 9000);
+  get('settings-page').showModal();
+  events.resize();
+  assert.equal(last('iStreamPanel').visible, false);
+  get('settings-page').close();
+  get('istream-panel').bounds = {left:0, top:10, width:980, height:630};
+  events.resize();
+  assert.equal(last('iStreamPanel').width, 9800);
+  assert.equal(last('iStreamPanel').visible, true);
+  get('downloads').onclick();
+  assert.equal(last('iStreamPanel').visible, false);
+  assert.equal(get('istream-panel').hidden, true);
+  get('istream').onclick();
+  assert.equal(prefs.get('musicroom-last-video-section'), 'istream');
+  assert.equal(get('downloads-panel').hidden, true);
+  prefs.set('musicroom-video-library.s1.show', '9');
+  prefs.set('musicroom-video-library.s1.movie', '11');
+  root.plexVideoState({serverId:'s1',videoLibraries:[{type:'show',id:'9'}]});
+  assert.equal(last('iStreamPanel').show, '9');
+  assert.equal(last('iStreamPanel').movie, '11');
+  root.plexVideoState({serverId:'s2',videoLibraries:[{type:'show',id:'3'}]});
+  assert.equal(last('iStreamPanel').show, '');
+  assert.equal(last('iStreamPanel').movie, '');
+  assert.equal(get('istream')['aria-pressed'], 'true');
+  get('television').onclick();
+  assert.equal(last('iStreamPanel').visible, false);
+  assert.equal(get('television')['aria-pressed'], 'true');
+  get('istream').onclick();
+  get('music').onclick();
+  assert.equal(last('iStreamPanel').visible, false);
+  assert.equal(get('music-sections').hidden, false);
+  assert.equal(prefs.has('musicroom-last-video-section'), false);
+});
 
 test('Movies and TV resume independently, ignore stale scope responses, and sort by most recent position', () => {
   const {root,get,last,snapshots,cards,play} = setup();

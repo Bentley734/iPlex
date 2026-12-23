@@ -29,14 +29,15 @@ $output = Join-Path $outputDirectory 'PlexPinChecks.exe'
 $compilerArgs = @('/nologo', '/target:exe', '/platform:anycpu', '/langversion:5', '/optimize+', '/codepage:65001',
     '/nostdlib+', '/main:MusicRoom.PlexPinChecks', ('/out:' + $output))
 foreach ($reference in @('mscorlib', 'System', 'System.Core', 'System.Drawing', 'System.Windows.Forms',
-    'System.Web.Extensions', 'System.Net.Http', 'System.Security', 'System.IO.Compression', 'System.Xml')) {
+    'System.Web', 'System.Web.Extensions', 'System.Net.Http', 'System.Security', 'System.IO.Compression', 'System.Xml')) {
     $compilerArgs += '/reference:' + (Join-Path $frameworkPath ($reference + '.dll'))
 }
 foreach ($reference in $webViewReferences) { $compilerArgs += '/reference:' + $reference }
-foreach ($sourceDirectory in @('Windows', 'ToolDrive\Windows')) {
+foreach ($sourceDirectory in @('Windows', 'Windows\IStream', 'ToolDrive\Windows')) {
     $compilerArgs += @(Get-ChildItem -LiteralPath (Join-Path $sourceRoot $sourceDirectory) -Filter '*.cs' -File |
         ForEach-Object { $_.FullName })
 }
+$compilerArgs += '/resource:' + (Join-Path $sourceRoot 'Windows\IStream\AnimeSources.json') + ',IStream.AnimeSources.json'
 $compilerArgs += Join-Path $PSScriptRoot 'PlexPinChecks.cs'
 & (Join-Path $frameworkPath 'csc.exe') @compilerArgs
 if ($LASTEXITCODE -ne 0) { throw ('PIN check compilation failed: ' + $LASTEXITCODE) }

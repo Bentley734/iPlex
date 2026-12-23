@@ -35,6 +35,7 @@
       <nav aria-label="Media">
         <button id="movies" aria-pressed="false" disabled>Movies</button>
         <button id="television" aria-pressed="false" disabled>TV Shows</button>
+        <button id="istream" aria-pressed="false">iStream</button>
         <button id="music" aria-pressed="true">Music</button>
       </nav>
       <nav id="music-sections" aria-label="Music Library">
@@ -55,6 +56,12 @@
   <div id="sidebar-resize" role="separator" aria-label="Sidebar width" aria-orientation="vertical"
        aria-controls="library-sidebar" tabindex="0" title="Drag to resize. Double-click to reset."></div>
   <main>
+    <section id="istream-panel" aria-label="iStream" hidden>
+      <div>
+        <p id="istream-status" role="status">Loading iStream…</p>
+        <button type="button" id="istream-retry" hidden>Try Again</button>
+      </div>
+    </section>
     <section id="tool-drive-panel" aria-label="Tool Drive" hidden>
       <p id="tool-drive-loading" role="status">Loading Tool Drive…</p>
     </section>
@@ -577,6 +584,7 @@
       <h2>Library Sections</h2>
       <label>Movies name <input id="movies-name" type="text" maxlength="48" placeholder="Movies"></label>
       <label>TV Shows name <input id="television-name" type="text" maxlength="48" placeholder="TV Shows"></label>
+      <label>iStream name <input id="istream-name" type="text" maxlength="48" placeholder="iStream"></label>
       <label>Tool Drive name <input id="tool-drive-name" type="text" maxlength="48" placeholder="Tool Drive"></label>
       <label>Music name <input id="music-name" type="text" maxlength="48" placeholder="Music"></label>
       <label>Downloads name <input id="downloads-name" type="text" maxlength="48" placeholder="Downloads"></label>
@@ -626,6 +634,7 @@
           <option value="music">Music</option>
           <option value="movie">Movies</option>
           <option value="show">TV Shows</option>
+          <option value="istream">iStream</option>
           <option value="toolDrive">Tool Drive</option>
           <option value="downloads">Downloads</option>
         </select>

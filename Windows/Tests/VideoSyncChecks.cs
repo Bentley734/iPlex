@@ -27,7 +27,8 @@ namespace MusicRoom
             internal TaskCompletionSource<HttpResponseMessage> gate;
             internal HttpStatusCode writeStatus = HttpStatusCode.OK;
             internal long viewed = 1;
-            internal string library = "3";
+            internal string library = "3", gatePath;
+            internal Dictionary<string, object[]> catalog;
             bool credentialsValid = true;
 
             internal static HttpResponseMessage Reply(object body, HttpStatusCode status = HttpStatusCode.OK)
@@ -48,12 +49,23 @@ namespace MusicRoom
                     !target.Contains(FixtureToken) && !target.Contains(FixtureAccount) &&
                     !request.Headers.ToString().Contains(FixtureAccount) &&
                     target.IndexOf("X-Plex-Token", StringComparison.OrdinalIgnoreCase) < 0 && request.Content == null;
-                calls.Add(request.Method.Method + " " + target);
-                if (gate != null)
+                bool libraryRequest = catalog != null && uri.AbsolutePath.StartsWith("/library/", StringComparison.Ordinal);
+                string route = libraryRequest ? uri.AbsolutePath : target;
+                if (libraryRequest && route.EndsWith("/all", StringComparison.Ordinal))
+                    route += "?title=" + System.Web.HttpUtility.ParseQueryString(uri.Query)["title"];
+                calls.Add(request.Method.Method + " " + route);
+                if (gate != null && (gatePath == null || gatePath == uri.AbsolutePath))
                 {
                     var held = gate;
                     gate = null;
                     return held.Task;
+                }
+                if (libraryRequest)
+                {
+                    object[] rows;
+                    return Task.FromResult(catalog.TryGetValue(uri.AbsolutePath, out rows)
+                        ? Reply(new { MediaContainer = new { Metadata = rows } })
+                        : Reply(null, HttpStatusCode.NotFound));
                 }
                 if (target == "/library/sections")
                     return Task.FromResult(Reply(new { MediaContainer = new {
@@ -95,9 +107,9 @@ namespace MusicRoom
             videoSections.Add(new Section { id = "3", type = "show" });
         }
 
-        static string Timeline(string state, int milliseconds)
+        static string Timeline(string state, int milliseconds, string key = "12")
         {
-            return "POST /:/timeline?ratingKey=12&key=/library/metadata/12&identifier=com.plexapp.plugins.library" +
+            return "POST /:/timeline?ratingKey=" + key + "&key=/library/metadata/" + key + "&identifier=com.plexapp.plugins.library" +
                 "&state=" + state + "&time=" + milliseconds + "&duration=1800500";
         }
 
@@ -218,6 +230,108 @@ namespace MusicRoom
                 "An in-flight change crossed sign-ins.");
         }
 
+        async Task CheckLinkedPlex()
+        {
+            const string film = "Day & Night";
+            var token = CancellationToken.None;
+            var movie = new IStream.Windows.Title { Id = "tt0000021", Imdb = "tt0000021", Type = "movie", Name = film, Year = "2019" };
+            var anime = new IStream.Windows.Title { Id = "50", Type = "series", Anime = true, Name = "Seasons", Year = "2021" };
+            var episode = new IStream.Windows.Episode { Season = 1, Number = 2, Id = "anime:50:2" };
+            videoSections.Add(new Section { id = "4", type = "movie", name = "Archive" });
+            videoSections.Add(new Section { id = "5", type = "movie", name = "Movies" });
+
+            const string moviePart = "/library/parts/210/original.mp4", episodePart = "/library/parts/310/original.mp4";
+            var movieRows = new object[] { new { ratingKey = "21", librarySectionID = "5", type = "movie", title = film,
+                duration = 1800500, viewOffset = 61500, lastViewedAt = 100, Media = new[] {
+                LinkedMedia("https://other.invalid/unrelated.mp4"), LinkedMedia(moviePart + "?other=1"), LinkedMedia(moviePart)
+            } } };
+            mock.catalog = new Dictionary<string, object[]> {
+                { "/library/sections/4/all", new object[0] },
+                { "/library/sections/5/all", new object[] { new { ratingKey = "21", librarySectionID = "5",
+                    type = "movie", title = film, year = 2019, Guid = new[] { new { id = "imdb://tt0000021" } } } } },
+                { "/library/metadata/21", movieRows },
+                { "/library/sections/3/all", new object[] { new { ratingKey = "30", librarySectionID = "3",
+                    type = "show", title = anime.Name, year = 2021 } } },
+                { "/library/metadata/30/allLeaves", new object[] { new { ratingKey = "31", librarySectionID = "3",
+                    type = "episode", grandparentRatingKey = "30", parentIndex = 1, index = 2 } } },
+                { "/library/metadata/31", new object[] { new { ratingKey = "31", librarySectionID = "3",
+                    type = "episode", Media = new[] { LinkedMedia(episodePart) } } } }
+            };
+            account = "";
+            CheckSync((await LinkedPlexStreams(movie, null, token)).Length == 0, "Signed-out lookup returned a stream.");
+            mock.Verify();
+            account = FixtureAccount;
+            var movieCalls = new[] { "GET /library/sections/4/all?title=" + film,
+                "GET /library/sections/5/all?title=" + film, "GET /library/metadata/21" };
+            var films = await LinkedPlexStreams(movie, null, token);
+            mock.Verify(movieCalls);
+            CheckSync(films.Length == 1, "Only the valid part from the second movie library should be playable.");
+            CheckLinkedPart(films[0], moviePart);
+            CheckLinkedProgress(films[0]);
+
+            var episodes = await LinkedPlexStreams(anime, episode, token);
+            mock.Verify("GET /library/sections/3/all?title=Seasons", "GET /library/metadata/30/allLeaves",
+                "GET /library/metadata/31");
+            CheckSync(episodes.Length == 1, "Expected the selected anime episode from the TV library.");
+            CheckLinkedPart(episodes[0], episodePart);
+
+            SetStreamLibraries("5", "3");
+            var selected = await Browse("movie", film, 0, token);
+            mock.Verify("GET /library/sections/5/all?title=" + film);
+            CheckSync(selected.Length == 1 && selected[0].Id == "21" && selected[0].PlexServer == "server" &&
+                selected[0].PlexSection == "5", "Browse ignored the selected second movie library.");
+
+            // Complete the last metadata request after the user has changed Plex servers.
+            mock.gatePath = "/library/metadata/21";
+            var held = mock.gate = new TaskCompletionSource<HttpResponseMessage>();
+            var pending = LinkedPlexStreams(selected[0], null, token);
+            CheckSync(SpinWait.SpinUntil(() => Volatile.Read(ref mock.gate) == null || pending.IsCompleted, 5000) &&
+                !pending.IsCompleted, "The final metadata request was not held.");
+            selectedServer = "another";
+            held.SetResult(MockPlex.Reply(new { MediaContainer = new { Metadata = movieRows } }));
+            CheckSync((await pending).Length == 0, "A late response exposed a part from the previous server.");
+            CheckSync(!CurrentPlexPart(films[0].Url), "Previous server media remained playable after a server change.");
+            mock.Verify("GET /library/metadata/21");
+        }
+
+        void CheckLinkedProgress(IStream.Windows.PlaybackSource source)
+        {
+            double resume = 7;
+            var unrelated = new IStream.Windows.PlaybackSource { IsPlex = true,
+                Url = new Uri("https://other.invalid" + source.Url.PathAndQuery),
+                PlexLibraryId = source.PlexLibraryId, PlexMetadata = source.PlexMetadata };
+            CheckSync(StartStreamWatch(unrelated, ref resume) == null && resume == 7,
+                "An unrelated host could update Plex history.");
+            var record = StartStreamWatch(source, ref resume);
+            CheckSync(record != null && resume == 61.5, "Plex resume time did not reach the iStream player.");
+            record("progress", 81);
+            record("paused", 88.125);
+            WaitForSender();
+            mock.Verify("GET /library/metadata/21", Timeline("playing", 81000, "21"), Timeline("paused", 88125, "21"));
+            var scope = VideoScope("server");
+            CheckSync(ResumeSeconds(videoWatch.Record(scope, "5", "21")) == 88.125 &&
+                videoWatch.Record(scope, "4", "21") == null, "iStream progress went to the wrong Plex library.");
+            record("ended", 1800.5);
+            WaitForSender();
+            mock.Verify("GET /:/scrobble?identifier=com.plexapp.plugins.library&key=21");
+            CheckSync(videoWatch.WatchedIds(scope, "5").Contains("21"), "iStream completion is missing from Movies.");
+        }
+
+        static object LinkedMedia(string path)
+        {
+            return new { container = "mp4", videoResolution = "1080", Part = new[] { new {
+                key = path, Stream = new[] { new { streamType = 2, languageCode = "eng" } } } } };
+        }
+
+        static void CheckLinkedPart(IStream.Windows.PlaybackSource part, string path)
+        {
+            CheckSync(part.IsPlex && part.Name == "Plex" && part.Detail == "1080p" && part.FileExtension == ".mp4" &&
+                part.Languages.SequenceEqual(new[] { "en" }), "Linked Plex source metadata was lost.");
+            CheckSync(part.Url.GetLeftPart(UriPartial.Path) == "https://fixture.invalid" + path &&
+                System.Web.HttpUtility.ParseQueryString(part.Url.Query)["X-Plex-Token"] == FixtureToken &&
+                !part.Url.AbsoluteUri.Contains(FixtureAccount), "The part did not use the selected server and token.");
+        }
+
         static void Main(string[] args)
         {
             VideoWatchStore.Load(Path.GetFullPath(args[0]));
@@ -236,6 +350,8 @@ namespace MusicRoom
                 }
                 using (var restored = new WindowsMediaService(path, new MockPlex(), "original")) restored.CheckReconnect();
                 using (var session = new WindowsMediaService(path, new MockPlex(), "temporary")) session.CheckSignInChange();
+                using (var linked = new WindowsMediaService(path, new MockPlex(), "linked"))
+                    linked.CheckLinkedPlex().GetAwaiter().GetResult();
                 Console.WriteLine("Video sync checks passed: " + assertions + " assertions.");
             }
             finally { if (Directory.Exists(path)) Directory.Delete(path, true); }

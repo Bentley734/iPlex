@@ -42,9 +42,10 @@ namespace MusicRoom
         internal readonly CreateMedia Media, LocalMedia;
         internal readonly SetPointer SetMedia, Window, AddOption;
         internal readonly IntValue Play, State, Seekable, SubtitleCount, Subtitle, VideoOutputs;
-        internal readonly SetInt SetSubtitle, SetVolume;
+        internal readonly SetInt SetSubtitle, SetVolume, SetAudio;
+        internal readonly IntValue Audio, AudioCount;
         internal readonly IntValue Volume;
-        readonly CreatePlayer subtitleDescriptions;
+        readonly CreatePlayer subtitleDescriptions, audioDescriptions;
         readonly Release releaseDescriptions;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -54,11 +55,11 @@ namespace MusicRoom
             internal IntPtr Name, Next;
         }
 
-        internal sealed class SubtitleTrack
+        internal sealed class Track
         {
             internal readonly int Id;
             readonly string name;
-            internal SubtitleTrack(int id, string name) { Id = id; this.name = name; }
+            internal Track(int id, string name) { Id = id; this.name = name; }
             public override string ToString() { return name; }
         }
         internal readonly LongValue Time, Length;
@@ -103,6 +104,10 @@ namespace MusicRoom
             Time = Bind<LongValue>(module, "libvlc_media_player_get_time");
             Length = Bind<LongValue>(module, "libvlc_media_player_get_length");
             Seek = Bind<SetLong>(module, "libvlc_media_player_set_time");
+            Audio = Bind<IntValue>(module, "libvlc_audio_get_track");
+            AudioCount = Bind<IntValue>(module, "libvlc_audio_get_track_count");
+            SetAudio = Bind<SetInt>(module, "libvlc_audio_set_track");
+            audioDescriptions = Bind<CreatePlayer>(module, "libvlc_audio_get_track_description");
             Subtitle = Bind<IntValue>(module, "libvlc_video_get_spu");
             SetSubtitle = Bind<SetInt>(module, "libvlc_video_set_spu");
             SetVolume = Bind<SetInt>(module, "libvlc_audio_set_volume");
@@ -164,10 +169,12 @@ namespace MusicRoom
             }
         }
 
-        internal List<SubtitleTrack> Subtitles(IntPtr player)
+        internal List<Track> Subtitles(IntPtr player) { return Tracks(player, false); }
+
+        internal List<Track> Tracks(IntPtr player, bool audio)
         {
-            var tracks = new List<SubtitleTrack>();
-            var first = subtitleDescriptions(player);
+            var tracks = new List<Track>();
+            var first = audio ? audioDescriptions(player) : subtitleDescriptions(player);
             try
             {
                 var cursor = first;
@@ -177,7 +184,7 @@ namespace MusicRoom
                     if (row.Id >= 0)
                     {
                         string name = ReadUtf8(row.Name);
-                        tracks.Add(new SubtitleTrack(row.Id, name.Length == 0 ? "Track " + (index + 1) : name));
+                        tracks.Add(new Track(row.Id, name.Length == 0 ? "Track " + (index + 1) : name));
                     }
                     cursor = row.Next;
                 }
@@ -286,6 +293,12 @@ namespace MusicRoom
         readonly ContextMenuStrip menu = new ContextMenuStrip { ShowImageMargin = false, ShowCheckMargin = true };
         readonly bool hasVersions;
         bool subtitleDefaultApplied, wasPlaying, reportSeek;
+        Func<string, string> identifyLanguage;
+        string audioLanguage, spokenLanguage;
+        Uri referrer;
+        int lastAudioCount = -1, lastCaptionCount = -1;
+        bool audioChosen, captionChosen;
+        internal bool IsStream { get { return identifyLanguage != null; } }
         int lastVolume = 100;
         Point lastPointer;
         Form host, pip;
@@ -341,6 +354,42 @@ namespace MusicRoom
             Resize += delegate { LayoutTransport(); };
         }
 
+        internal void ConfigureStream(Uri referer, string language, string spoken, Func<string, string> identify)
+        {
+            referrer = referer;
+            audioLanguage = language;
+            spokenLanguage = spoken;
+            identifyLanguage = identify;
+            controls.HasOptions = true;
+            controls.Options.AccessibleName = "Audio tracks";
+        }
+
+        // Tracks may arrive after playback starts. Never override a manual selection.
+        void ApplyStreamLanguages(int captions)
+        {
+            int audio = vlc.AudioCount(player);
+            if (audio == lastAudioCount && captions == lastCaptionCount) return;
+            lastAudioCount = audio;
+            lastCaptionCount = captions;
+            var tracks = vlc.Tracks(player, true);
+            int current = vlc.Audio(player);
+            if (!audioChosen && audioLanguage != null && tracks.Count > 1)
+            {
+                var wanted = tracks.Find(row => identifyLanguage(row.ToString()) == audioLanguage);
+                if (wanted != null && current != wanted.Id && vlc.SetAudio(player, wanted.Id) == 0)
+                    current = wanted.Id;
+            }
+            if (captionChosen || captions <= 0) return;
+            var active = tracks.Find(row => row.Id == current);
+            string spoken = active == null ? null : identifyLanguage(active.ToString());
+            if (spoken == null && tracks.Count <= 1) spoken = spokenLanguage;
+            string preferred = audioLanguage ?? "en";
+            var translation = spoken == null || spoken == preferred ? null :
+                vlc.Subtitles(player).Find(row => identifyLanguage(row.ToString()) == preferred);
+            int selected = translation == null ? -1 : translation.Id;
+            if (vlc.Subtitle(player) != selected) vlc.SetSubtitle(player, selected);
+        }
+
         internal void PlayIn(Form parent, Action<bool> onFloating)
         {
             host = parent;
@@ -393,16 +442,21 @@ namespace MusicRoom
         {
             if (stopping || player == IntPtr.Zero) return;
             menu.Items.Clear();
-            if (captions)
+            if (captions || IsStream)
             {
-                int current = vlc.Subtitle(player);
-                var choices = vlc.Subtitles(player);
-                choices.Insert(0, new NativeVideoRuntime.SubtitleTrack(-1, "Subtitles Off"));
+                int current = captions ? vlc.Subtitle(player) : vlc.Audio(player);
+                var choices = vlc.Tracks(player, !captions);
+                if (captions) choices.Insert(0, new NativeVideoRuntime.Track(-1, "Subtitles Off"));
+                else menu.Items.Add(choices.Count == 0 ? "No audio tracks" : "Audio tracks").Enabled = false;
                 foreach (var choice in choices)
                 {
                     int id = choice.Id;
                     var item = new ToolStripMenuItem(choice.ToString().Replace("&", "&&")) { Checked = current == id };
-                    item.Click += delegate { if (!stopping) vlc.SetSubtitle(player, id); };
+                    item.Click += delegate {
+                        if (stopping) return;
+                        if (captions) { captionChosen = true; vlc.SetSubtitle(player, id); }
+                        else { audioChosen = true; vlc.SetAudio(player, id); lastAudioCount = -1; }
+                    };
                     menu.Items.Add(item);
                 }
             }
@@ -413,6 +467,13 @@ namespace MusicRoom
             }
             var anchor = captions ? controls.Captions : controls.Options;
             menu.Show(anchor, new Point(anchor.Width,0), ToolStripDropDownDirection.AboveLeft);
+        }
+
+        void MediaOption(IntPtr media, string value)
+        {
+            IntPtr option = NativeVideoRuntime.Utf8(value);
+            try { vlc.AddOption(media, option); }
+            finally { Marshal.FreeHGlobal(option); }
         }
 
         void Start()
@@ -429,8 +490,13 @@ namespace MusicRoom
                 try { media = vlc.Media(instance, url); }
                 finally { Marshal.FreeHGlobal(url); }
                 if (media == IntPtr.Zero) throw new InvalidOperationException();
-                vlc.SetMedia(player, media);
-                vlc.ReleaseMedia(media);
+                try
+                {
+                    if (audioLanguage != null) MediaOption(media, ":audio-language=" + audioLanguage);
+                    if (referrer != null) MediaOption(media, ":http-referrer=" + referrer.AbsoluteUri);
+                    vlc.SetMedia(player, media);
+                }
+                finally { vlc.ReleaseMedia(media); }
                 vlc.Window(player, surface.Handle);
                 if (vlc.Play(player) != 0) throw new InvalidOperationException();
                 deadline = DateTime.UtcNow.AddSeconds(30);
@@ -474,7 +540,8 @@ namespace MusicRoom
             {
                 int count = vlc.SubtitleCount(player);
                 controls.Captions.Enabled = count > 0;
-                if (count > 0 && !subtitleDefaultApplied)
+                if (IsStream) ApplyStreamLanguages(count);
+                else if (count > 0 && !subtitleDefaultApplied)
                 {
                     if (!automaticSubtitles) vlc.SetSubtitle(player, -1);
                     subtitleDefaultApplied = true;

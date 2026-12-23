@@ -617,7 +617,7 @@
   }
   function renderMusicPage() {
     if (layout.hasAttribute('data-video-open') || layout.hasAttribute('data-tool-drive-open') ||
-        layout.hasAttribute('data-downloads-open')) return;
+        layout.hasAttribute('data-downloads-open') || layout.hasAttribute('data-istream-open')) return;
     const panel = get('browser');
     if (panel.hidden) window.interfaceMotion.show(get('welcome'), ['welcome']);
     else window.interfaceMotion.show(panel, ['music', launchPreview?.library || library, kind, group?.id, album?.id]);
@@ -1362,7 +1362,7 @@
     if (!dialog.open) dialog.showModal();
     dialog.scrollTop = 0;
   };
-  window.openToolDrivePlexSettings = openSettings;
+  window.openPlexSettings = window.openToolDrivePlexSettings = openSettings;
   get('settings').onclick = openSettings;
   get('open-plex-settings').onclick = openSettings;
   get('close-settings').onclick = () => get('settings-page').close();
@@ -1444,7 +1444,7 @@
   function brandOptions(section, part) {
     const options = part === 'logo' ? logoOptions : wordmarkOptions;
     return options.filter(option => {
-      if (option.hasAttribute('data-video-brand')) return section === 'movie' || section === 'show';
+      if (option.hasAttribute('data-video-brand')) return section === 'movie' || section === 'show' || section === 'istream';
       if (option.hasAttribute('data-tool-drive')) return section === 'toolDrive';
       return part !== 'logo' || section !== 'toolDrive' || option.value !== 'tool-drive-project';
     });

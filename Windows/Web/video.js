@@ -52,7 +52,8 @@
   const nextCancel = get('video-next-cancel');
   const nextPlay = get('video-next-play');
   const tabs = new Map([['movie', get('movies')], ['show', get('television')]]);
-  const defaults = {movie:'Movies', show:'TV Shows', toolDrive:'Tool Drive', music:'Music', downloads:'Downloads'};
+  const defaults = {movie:'Movies', show:'TV Shows', istream:'iStream', toolDrive:'Tool Drive', music:'Music', downloads:'Downloads'};
+  const streamPanel = get('istream-panel');
   const toolDrivePanel = get('tool-drive-panel');
   let archiveEntry = 0;
   let archiveMotion = null;
@@ -60,7 +61,7 @@
     get('tool-drive-loading').hidden = ready;
   };
   const downloadsPanel = get('downloads-panel');
-  const sectionButtons = new Map([...tabs, ['toolDrive', get('tool-drive')], ['music', get('music')],
+  const sectionButtons = new Map([...tabs, ['istream', get('istream')], ['toolDrive', get('tool-drive')], ['music', get('music')],
     ['downloads', get('downloads')]]);
   const titles = {...defaults};
   for (const [section, button] of sectionButtons) {
@@ -98,10 +99,11 @@
     const saved = JSON.parse(localStorage.getItem(sectionPreference));
     if (Array.isArray(saved)) visibleSections = visibleSections.filter(section => saved.includes(section));
     const last = localStorage.getItem(lastSectionPreference);
-    if (last === 'toolDrive' || last === 'downloads' || visibleSections.includes(last)) preferredKind = last;
+    if (last === 'istream' || last === 'toolDrive' || last === 'downloads' || visibleSections.includes(last)) preferredKind = last;
   } catch {}
   const validSource = /^https:\/\/media\.musicroom\.invalid\/video\/[a-f0-9]{32}$/;
   let state, kind = '', library = '', libraryReady = false, pending = 0, parent = [], next = null, busy = false, timer;
+  let streamOpen = false;
   let archiveOpen = false;
   let downloadsOpen = false;
   let source, hls, candidates = [], usingFallback = false, resumeAt = 0, listOffset = 0, failed = false;
@@ -383,10 +385,11 @@
   });
 
   function syncTabs() {
-    get('music').setAttribute('aria-pressed', String(!kind && !downloadsOpen));
+    get('music').setAttribute('aria-pressed', String(!kind && !downloadsOpen && !streamOpen));
+    get('istream').setAttribute('aria-pressed', String(streamOpen));
     get('tool-drive').setAttribute('aria-pressed', String(archiveOpen));
     get('downloads').setAttribute('aria-pressed', String(downloadsOpen));
-    get('music-sections').hidden = Boolean(kind || downloadsOpen);
+    get('music-sections').hidden = Boolean(kind || downloadsOpen || streamOpen);
     window.syncMusicSectionSelection?.();
     for (const [type, tab] of tabs) {
       tab.hidden = !visibleSections.includes(type);
@@ -423,6 +426,7 @@
   window.plexVideoState = value => {
     const previous = state;
     state = value;
+    if (streamOpen) reportStreamBounds();
     if (nativeFloating && activeScope?.server !== videoServer()) closePlayback();
     if (!videoServer()) {
       showMusic();
@@ -453,7 +457,7 @@
 
   function present() {
     document.documentElement.toggleAttribute('data-video-open', Boolean(kind));
-    window.renderHeaderForSection?.(archiveOpen ? 'toolDrive' : downloadsOpen ? 'downloads' : kind || 'music');
+    window.renderHeaderForSection?.(streamOpen ? 'istream' : archiveOpen ? 'toolDrive' : downloadsOpen ? 'downloads' : kind || 'music');
     browser.hidden = !kind;
     syncTabs();
   }
@@ -483,6 +487,7 @@
   window.plexVideoExit = () => {
     rememberSection('');
     showMusic();
+    if (streamOpen) openStreamSection(false);
     if (archiveOpen) openArchive(false);
     if (downloadsOpen) openDownloads(false);
   };
@@ -505,6 +510,7 @@
 
   function openSection(type) {
     closeDetails();
+    if (streamOpen) openStreamSection(false);
     if (archiveOpen) openArchive(false);
     if (downloadsOpen) openDownloads(false);
     kind = type;
@@ -606,12 +612,44 @@
     }));
   };
 
-  function reportArchiveBounds() {
-    const visible = archiveOpen && !document.querySelector('dialog[open]');
-    const {left, top, width, height} = toolDrivePanel.getBoundingClientRect();
+  function panelBounds(panel, open) {
+    if (!open || document.querySelector('dialog[open]')) return {visible:false};
+    const {left, top, width, height} = panel.getBoundingClientRect();
     const unit = (value, size) => Math.round(value * 10000 / Math.max(1, size));
-    host({action:'toolDrivePanel', visible, pause:!archiveOpen, left:unit(left,innerWidth), top:unit(top,innerHeight),
-          width:unit(width,innerWidth), height:unit(height,innerHeight),
+    return {visible:width > 0 && height > 0, left:unit(left,innerWidth), top:unit(top,innerHeight),
+            width:unit(width,innerWidth), height:unit(height,innerHeight)};
+  }
+
+  function reportStreamBounds() {
+    host({action:'iStreamPanel', ...panelBounds(streamPanel, streamOpen), ...window.plexVideoCacheSelection()});
+  }
+  function openStreamSection(open) {
+    if (open) {
+      showMusic();
+      if (archiveOpen) openArchive(false);
+      if (downloadsOpen) openDownloads(false);
+      get('istream-status').textContent = 'Loading iStream…';
+      get('istream-retry').hidden = true;
+    }
+    streamOpen = open;
+    document.documentElement.toggleAttribute('data-istream-open', open);
+    streamPanel.hidden = !open;
+    present();
+    reportStreamBounds();
+    if (!open) window.renderMusicPage?.();
+  }
+  get('istream').onclick = get('istream-retry').onclick = () => {
+    rememberSection('istream');
+    openStreamSection(true);
+  };
+  window.iStreamError = message => {
+    get('istream-status').textContent = message;
+    get('istream-retry').hidden = false;
+  };
+  window.iStreamPlaying = () => window.windowsPlayback?.action({action:'pause'});
+
+  function reportArchiveBounds() {
+    host({action:'toolDrivePanel', ...panelBounds(toolDrivePanel, archiveOpen), pause:!archiveOpen,
           entry:archiveEntry, motion:archiveMotion, appearance:archiveAppearance()});
   }
   function archiveAppearance() {
@@ -633,6 +671,7 @@
     const entering = open && !archiveOpen;
     if (open) {
       showMusic();
+      if (streamOpen) openStreamSection(false);
       if (downloadsOpen) openDownloads(false);
       window.windowsPlayback?.action({action:'pause'});
     }
@@ -652,20 +691,28 @@
     rememberSection('toolDrive');
     openArchive(true);
   };
-  new ResizeObserver(() => { if (archiveOpen) reportArchiveBounds(); }).observe(toolDrivePanel);
-  new MutationObserver(() => { if (archiveOpen) reportArchiveBounds(); })
-    .observe(document.body, {subtree:true, attributes:true, attributeFilter:['open']});
+  function refreshPanels() {
+    if (streamOpen) reportStreamBounds();
+    if (archiveOpen) reportArchiveBounds();
+  }
+  const panelObserver = new ResizeObserver(refreshPanels);
+  panelObserver.observe(toolDrivePanel);
+  panelObserver.observe(streamPanel);
+  window.addEventListener('resize', refreshPanels);
+  new MutationObserver(refreshPanels).observe(document.body, {subtree:true, attributes:true, attributeFilter:['open']});
   new MutationObserver(() => { if (archiveOpen) reportArchiveBounds(); })
     .observe(document.documentElement, {attributes:true, attributeFilter:['style', 'data-theme', 'data-glass-hover', 'data-glass-tint', 'data-artwork-colors', 'data-animated-gradient', 'data-gradient-motion']});
-  function resumeArchive() {
+  function resumeSection() {
+    if (preferredKind === 'istream') openStreamSection(true);
     if (preferredKind === 'toolDrive') openArchive(true);
     if (preferredKind === 'downloads') openDownloads(true);
   }
-  window.addEventListener('DOMContentLoaded', resumeArchive, {once:true});
+  window.addEventListener('DOMContentLoaded', resumeSection, {once:true});
 
   function openDownloads(open) {
     if (open) {
       showMusic();
+      if (streamOpen) openStreamSection(false);
       if (archiveOpen) openArchive(false);
     }
     downloadsOpen = open;

@@ -87,11 +87,12 @@ $resourceNames = @($assembly.GetManifestResourceNames() | Sort-Object)
 $expectedResourceNames = @($provenance.embedded_resources_sha256.PSObject.Properties.Name | Sort-Object)
 if (Compare-Object $resourceNames $expectedResourceNames) { throw 'Embedded resource names differ from provenance.' }
 $audioPlugins = @('Desktop.AudioCodec-x86.zip', 'Desktop.AudioCodec-x64.zip', 'Desktop.AudioCodec-arm64.zip')
-if (Compare-Object $resourceNames (@($upstreamAssembly.GetManifestResourceNames()) + $audioPlugins)) { throw 'A playback resource is missing or unexpected.' }
+$animeResource = 'IStream.AnimeSources.json'
+if (Compare-Object $resourceNames (@($upstreamAssembly.GetManifestResourceNames()) + $audioPlugins + $animeResource)) { throw 'An embedded resource is missing or unexpected.' }
 $vlcPackage = Join-Path $sourceRoot 'build\upstream\VideoLAN.LibVLC.Windows.3.0.24.nupkg'
 if ((File-Hash $vlcPackage) -ne $provenance.audio_plugin_package_sha256) { throw 'VideoLAN package changed during the build.' }
 $runtimeCount = 0
-$applicationResources = @('Desktop.site.zip', 'Desktop.ToolDrive.site.zip', 'Desktop.ToolDrive.catalog.json')
+$applicationResources = @('Desktop.site.zip', 'Desktop.ToolDrive.site.zip', 'Desktop.ToolDrive.catalog.json', $animeResource)
 foreach ($resource in $provenance.embedded_resources_sha256.PSObject.Properties) {
     $stream = $assembly.GetManifestResourceStream($resource.Name)
     try { $hash = Stream-Hash $stream } finally { $stream.Dispose() }
@@ -189,6 +190,12 @@ $stream = $assembly.GetManifestResourceStream('Desktop.ToolDrive.catalog.json')
 try { $catalogHash = Stream-Hash $stream } finally { $stream.Dispose() }
 if ($catalogHash -ne (File-Hash (Join-Path $toolDriveRoot 'catalog.json'))) { throw 'Embedded Tool Drive catalog differs from the checkout.' }
 
+$stream = $assembly.GetManifestResourceStream($animeResource)
+try { $animeHash = Stream-Hash $stream } finally { $stream.Dispose() }
+if ($animeHash -ne (File-Hash (Join-Path $sourceRoot 'Windows\IStream\AnimeSources.json'))) {
+    throw 'Embedded iStream anime sources differ from the checkout.'
+}
+
 $zip = [IO.Compression.ZipFile]::OpenRead($package)
 try {
     $executables = @($zip.Entries | Where-Object { $_.FullName -eq 'iPlex.exe' })
@@ -222,6 +229,7 @@ $validation = [ordered] @{
     embedded_web_files_verified = $webFiles.Count
     embedded_artwork_files_verified = $mainAssets.Count
     tool_drive_source_files_verified = $toolDriveFiles.Count
+    istream_anime_sources_sha256 = $animeHash
     application_resources_rebuilt = $applicationResources
     icon = 'Prismatic Note Dark'
     pin_checks = 'passed'

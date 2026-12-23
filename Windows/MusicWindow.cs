@@ -93,6 +93,7 @@ namespace MusicRoom
                 closing = true;
                 if (toolDrive != null) toolDrive.Close();
                 if (nativeVideo != null) nativeVideo.EndPlayback();
+                if (streamPanel != null) streamPanel.Dispose();
                 if (checkUpdate != null) checkUpdate.Cancel();
                 media.Dispose();
             };
@@ -185,6 +186,7 @@ namespace MusicRoom
             oledTheme = oled;
             BackColor = view.DefaultBackgroundColor = oled ? Color.Black : Color.FromArgb(19, 19, 23);
             if (nativeVideo != null && !nativeVideo.IsDisposed) nativeVideo.SetOLED(oled);
+            if (streamPanel != null && !streamPanel.IsDisposed) streamPanel.SetOLED(oled);
         }
 
         void OpenNativeVideo(Dictionary<string, object> request)
@@ -243,6 +245,7 @@ namespace MusicRoom
                 else if (action == "dragFloatingPlayer")
                     BeginInvoke(new Action(() => { if (!closing && floatingPlayer) DragFloatingPlayer(); }));
                 else if (action == "updateApp") await UpdateApp();
+                else if (action == "iStreamPanel") UpdateStreamPanel(request);
                 else if (action == "toolDrivePanel") UpdateToolDrivePanel(request);
                 else if (action == "refreshToolDrivePlex") {
                     if (toolDrive != null) toolDrive.RefreshPlex();
@@ -288,7 +291,7 @@ namespace MusicRoom
                 {
                     if (action == "videoClose" && webVideo.Mode != VideoWindowMode.Inline)
                         SetWebVideoMode(VideoWindowMode.Inline);
-                    if (nativeVideo != null) nativeVideo.EndPlayback();
+                    if (nativeVideo != null && (action == "videoPlay" || !nativeVideo.IsStream)) nativeVideo.EndPlayback();
                     await media.Handle(request);
                 }
                 else await media.Handle(request);
@@ -336,6 +339,17 @@ namespace MusicRoom
             }
         }
 
+        Rectangle PanelBounds(Dictionary<string, object> request)
+        {
+            int left = (int)Math.Max(0, Math.Min(10000, WindowsMediaService.Num(request, "left")));
+            int top = (int)Math.Max(0, Math.Min(10000, WindowsMediaService.Num(request, "top")));
+            int width = (int)Math.Max(0, Math.Min(10000 - left, WindowsMediaService.Num(request, "width")));
+            int height = (int)Math.Max(0, Math.Min(10000 - top, WindowsMediaService.Num(request, "height")));
+            if (width == 0 || height == 0) return Rectangle.Empty;
+            return new Rectangle(view.Left + view.Width * left / 10000,
+                view.Top + view.Height * top / 10000, view.Width * width / 10000, view.Height * height / 10000);
+        }
+
         void UpdateToolDrivePanel(Dictionary<string, object> request)
         {
             object visible;
@@ -350,13 +364,9 @@ namespace MusicRoom
                 }
                 return;
             }
-            int left = (int)Math.Max(0, Math.Min(10000, WindowsMediaService.Num(request, "left")));
-            int top = (int)Math.Max(0, Math.Min(10000, WindowsMediaService.Num(request, "top")));
-            int width = (int)Math.Max(0, Math.Min(10000 - left, WindowsMediaService.Num(request, "width")));
-            int height = (int)Math.Max(0, Math.Min(10000 - top, WindowsMediaService.Num(request, "height")));
-            if (width == 0 || height == 0) return;
-            toolDriveBounds = new Rectangle(view.Left + view.Width * left / 10000,
-                view.Top + view.Height * top / 10000, view.Width * width / 10000, view.Height * height / 10000);
+            var bounds = PanelBounds(request);
+            if (bounds.IsEmpty) return;
+            toolDriveBounds = bounds;
             toolDriveEntry = (int)WindowsMediaService.Num(request, "entry");
             request.TryGetValue("motion", out toolDriveMotion);
 
@@ -410,7 +420,8 @@ namespace MusicRoom
             }
             if (closing || !toolDriveBounds.HasValue || toolDrive.IsDisposed) return;
             toolDrive.Bounds = toolDriveBounds.Value;
-            toolDrive.BringToFront();
+            if (nativeVideo == null || nativeVideo.IsFloating) toolDrive.BringToFront();
+            else nativeVideo.BringToFront();
             toolDrive.Show();
             if (pendingToolDriveRecording > 0)
             {
