@@ -40,6 +40,9 @@ namespace MusicRoom
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
         static extern int sqlite3_column_bytes(IntPtr statement, int column);
 
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+        static extern long sqlite3_column_int64(IntPtr statement, int column);
+
         internal VideoWatchStore(string folder)
         {
             try
@@ -73,12 +76,21 @@ namespace MusicRoom
             finally { sqlite3_finalize(statement); }
         }
 
-        internal void Save(string server, string library, string item, bool watched, string payload, bool explicitlyUnwatched = false)
+        internal void Save(string server, string library, string item, bool watched, string payload, bool explicitlyUnwatched = false, long viewedAt = 0)
         {
-            Statement("INSERT OR REPLACE INTO watch_state SELECT ?, ?, ?, strftime('%s','now'), ?, ? " +
-                "WHERE ? = '1' OR NOT EXISTS (SELECT 1 FROM watch_state WHERE server_id = ? AND library_id = ? AND item_id = ? AND watched = 1)",
+            // Playback sessions suppress late progress after completion. A new viewing
+            // of a watched title must be able to save its own position.
+            Statement("INSERT OR REPLACE INTO watch_state VALUES (?, ?, ?, COALESCE(NULLIF(?, '0'), strftime('%s','now')), ?, ?)",
                 statement => sqlite3_step(statement),
-                server, library, item, watched ? "1" : explicitlyUnwatched ? "-1" : "0", payload, watched || explicitlyUnwatched ? "1" : "0", server, library, item);
+                server, library, item, viewedAt.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                watched ? "1" : explicitlyUnwatched ? "-1" : "0", payload);
+        }
+
+        internal void AdoptLegacy(string server, string scope, long signedInAt)
+        {
+            if (signedInAt <= 0) return;
+            Statement("UPDATE OR IGNORE watch_state SET server_id = ? WHERE server_id = ? AND updated_at > CAST(? AS INTEGER)",
+                statement => sqlite3_step(statement), scope, server, signedInAt.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
         internal void Clear(string server, string library, string item)
@@ -102,10 +114,21 @@ namespace MusicRoom
             return result;
         }
 
-        internal List<object> Records(string server, string library)
+        internal Dictionary<string, object> Record(string server, string library, string item)
         {
-            var result = new List<object>();
-            Statement("SELECT payload FROM watch_state WHERE server_id = ? AND library_id = ? ORDER BY updated_at DESC, rowid DESC LIMIT 2000",
+            var records = Read("AND item_id = ?", server, library, item);
+            return records.Count == 0 ? null : records[0];
+        }
+
+        internal List<Dictionary<string, object>> Records(string server, string library)
+        {
+            return Read("ORDER BY updated_at DESC, rowid DESC LIMIT 2000", server, library);
+        }
+
+        List<Dictionary<string, object>> Read(string suffix, params string[] parameters)
+        {
+            var result = new List<Dictionary<string, object>>();
+            Statement("SELECT payload, updated_at FROM watch_state WHERE server_id = ? AND library_id = ? " + suffix,
                 statement =>
                 {
                     while (sqlite3_step(statement) == 100)
@@ -115,10 +138,17 @@ namespace MusicRoom
                         if (length <= 0 || length > 8192 || pointer == IntPtr.Zero) continue;
                         var bytes = new byte[length];
                         Marshal.Copy(pointer, bytes, 0, length);
-                        try { result.Add(WindowsMediaService.Json().DeserializeObject(Encoding.UTF8.GetString(bytes))); }
+                        try
+                        {
+                            var row = WindowsMediaService.Json().Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(bytes));
+                            if (row == null) continue;
+                            row["updatedAt"] = sqlite3_column_int64(statement, 1);
+                            result.Add(row);
+                        }
                         catch (ArgumentException) { }
+                        catch (InvalidOperationException) { }
                     }
-                }, server, library);
+                }, parameters);
             return result;
         }
 

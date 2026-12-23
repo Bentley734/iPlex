@@ -25,6 +25,7 @@ namespace MusicRoom
         long pendingToolDriveRecording;
         int toolDriveEntry, presentedToolDriveEntry = -1;
         object toolDriveMotion;
+        Dictionary<string, object> toolDriveEqualizer;
         bool preparingToolDrive;
         bool closing;
         string updateAcknowledgment;
@@ -70,6 +71,12 @@ namespace MusicRoom
             Shown += async delegate { await StartWebView(); };
             FormClosing += (sender, args) =>
             {
+                if (args.CloseReason == CloseReason.UserClosing && nativeVideo != null && nativeVideo.IsFullscreen)
+                {
+                    args.Cancel = true;
+                    nativeVideo.ToggleFullscreen();
+                    return;
+                }
                 if (args.CloseReason == CloseReason.UserClosing && webVideo.Mode != VideoWindowMode.Inline)
                 {
                     args.Cancel = true;
@@ -191,11 +198,11 @@ namespace MusicRoom
                 bool versions = Object.Equals(request.ContainsKey("versions") ? request["versions"] : null, true);
                 bool automaticSubtitles = WindowsMediaService.Str(request, "subtitles") == "automatic";
                 nativeVideo = new NativeVideoWindow(url, title, resume, advance, versions, automaticSubtitles, (result, seconds) => {
-                    if (result != "progress" && (result != "ended" || advance)) nativeVideo = null;
+                    if (result != "progress" && result != "paused" && (result != "ended" || advance)) nativeVideo = null;
                     Emit("plexNativeVideo", new { id, result, seconds });
                 });
                 nativeVideo.SetOLED(oledTheme);
-                nativeVideo.Show(this);
+                nativeVideo.PlayIn(this, value => Emit("plexNativeFloating", value));
             }
             catch (Exception)
             {
@@ -235,8 +242,10 @@ namespace MusicRoom
                     if (toolDrive != null) toolDrive.RefreshPlex();
                 }
                 else if (action == "toolDriveTransport") {
-                    if (toolDrive != null && !toolDrive.IsDisposed) toolDrive.TransportAction(
-                        WindowsMediaService.Map(request["command"]));
+                    var command = WindowsMediaService.Map(request["command"]);
+                    // Settings load before the archive WebView is created. Only replay EQ, never transport commands.
+                    if (WindowsMediaService.Str(command, "action") == "eq") toolDriveEqualizer = command;
+                    if (toolDrive != null && !toolDrive.IsDisposed) toolDrive.TransportAction(command);
                 }
                 else if (action == "openToolDriveRecording")
                 {
@@ -279,8 +288,9 @@ namespace MusicRoom
 
         void OpenOfflineVideo(string id, string title)
         {
+            if (nativeVideo != null) nativeVideo.EndPlayback();
             var uri = media.OfflineVideo(id);
-            if (uri == null || nativeVideo != null) return;
+            if (uri == null) return;
             try
             {
                 bool finished = false;
@@ -291,22 +301,22 @@ namespace MusicRoom
                             finished = true;
                             media.RememberOfflinePosition(id, 0, true);
                         }
-                        else if (result == "progress")
+                        else if (result == "progress" || result == "paused")
                         {
                             finished = false;
-                            media.RememberOfflinePosition(id, seconds, false);
+                            media.RememberOfflinePosition(id, seconds, false, result == "paused" ? "paused" : "playing");
                         }
                         else
                         {
                             if (!finished && result != "failed" && seconds >= 5)
-                                media.RememberOfflinePosition(id, seconds, false);
+                                media.RememberOfflinePosition(id, seconds, false, "stopped");
                             nativeVideo = null;
                             media.RefreshOffline();
                         }
                         if (result == "failed") Emit("offlineError", "This download could not be opened.");
                     });
                 nativeVideo.SetOLED(oledTheme);
-                nativeVideo.Show(this);
+                nativeVideo.PlayIn(this, null);
             }
             catch (Exception)
             {
@@ -348,6 +358,7 @@ namespace MusicRoom
                 toolDrive.TransportChanged = state => Emit("toolDriveTransport", state);
                 toolDrive.VisualizerChanged = levels => Emit("toolDriveVisualizer", levels);
                 toolDrive.PageReady = () => {
+                    if (toolDriveEqualizer != null) toolDrive.TransportAction(toolDriveEqualizer);
                     if (toolDriveBounds.HasValue) PresentToolDrive();
                     else toolDrive.Hide();
                 };

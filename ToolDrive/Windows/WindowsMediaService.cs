@@ -30,6 +30,7 @@ namespace ToolDriveOffline
         Task<Dictionary<long, Uri>> links;
         readonly Dictionary<string, MediaTrack> handles = new Dictionary<string, MediaTrack>();
         long comparisonSession, albumSession;
+        string currentAlbumId;
         Dictionary<long, List<MediaTrack>> comparisonTracks = new Dictionary<long, List<MediaTrack>>();
         List<Dictionary<string, object>> albumTracks = new List<Dictionary<string, object>>();
         string previewHandle;
@@ -152,10 +153,10 @@ namespace ToolDriveOffline
         internal sealed class MediaTrack
         {
             public int number;
-            public string title, localPath, token, mime;
+            public string title, localPath, token, mime, resumeId;
             public double? durationSeconds;
             public Uri remote;
-            public bool directMp4;
+            public bool directMp4, forceDecode;
             public long readerGeneration;
             public string[] songIDs = new string[0];
         }
@@ -394,6 +395,22 @@ namespace ToolDriveOffline
                 }
             }
         }
+        async Task<Dictionary<string, object>> FetchAlbum(string id)
+        {
+            if (!Regex.IsMatch(id, @"\A(?:opiate|undertow|aenima|salival|lateralus|10000days|fearinoculum|cover)\z"))
+                throw Problem("This live album is unavailable.");
+            var address = "https://tooldriveproject.net/api/albums/live-tracklist.php?albumId=" + id;
+            var text = await TextAsync(new HttpRequestMessage(HttpMethod.Get, address), 256 * 1024, shutdown.Token);
+            var response = Map(Json().DeserializeObject(text));
+            if (!Object.Equals(Get(response, "ok"), true)) throw Problem("The archive returned an invalid live album.");
+            return Map(Get(response, "data"));
+        }
+        static List<Dictionary<string, object>> AlbumRows(Dictionary<string, object> data)
+        {
+            return Object.Equals(Get(data, "available"), true)
+                ? Rows(Get(data, "tracks")).OrderBy(row => Num(row, "trackOrder")).Take(250).ToList()
+                : new List<Dictionary<string, object>>();
+        }
         async Task Album(Dictionary<string, object> body, string action)
         {
             albumSession = action == "album" ? Num(body, "session") : 0;
@@ -401,18 +418,12 @@ namespace ToolDriveOffline
             var session = albumSession;
             if (session <= 0) return;
             var id = Str(body, "albumId");
-            if (!Regex.IsMatch(id, @"\A(?:opiate|undertow|aenima|salival|lateralus|10000days|fearinoculum|cover)\z")) return;
             try
             {
-                var address = "https://tooldriveproject.net/api/albums/live-tracklist.php?albumId=" + id;
-                var text = await TextAsync(new HttpRequestMessage(HttpMethod.Get, address), 256 * 1024, shutdown.Token);
-                var response = Map(Json().DeserializeObject(text));
-                var data = Map(Get(response, "data"));
-                if (!Object.Equals(Get(response, "ok"), true)) throw Problem("The archive returned an invalid live album.");
-                var tracks = Object.Equals(Get(data, "available"), true)
-                    ? Rows(Get(data, "tracks")).OrderBy(row => Num(row, "trackOrder")).Take(250).ToList()
-                    : new List<Dictionary<string, object>>();
+                var data = await FetchAlbum(id);
                 if (albumSession != session) return;
+                var tracks = AlbumRows(data);
+                currentAlbumId = id;
                 albumTracks = tracks;
                 Send("archiveAlbumResult", new {session, refreshedAt = Str(data, "refreshedAt"),
                     tracks = tracks.Select(row => new {title = Str(row, "title"), order = Num(row, "trackOrder"),
@@ -427,8 +438,11 @@ namespace ToolDriveOffline
         async Task PlayAlbum(Dictionary<string, object> body, long request)
         {
             long session = Num(body, "session");
-            if (session <= 0 || albumSession != session) return;
-            var rows = albumTracks.ToArray();
+            bool resume = Str(body, "action") == "resumeAlbum";
+            if (!resume && (session <= 0 || albumSession != session)) return;
+            var albumId = resume ? Str(body, "albumId") : currentAlbumId;
+            var rows = resume ? AlbumRows(await FetchAlbum(albumId)).ToArray() : albumTracks.ToArray();
+            if (latestRequest != request) return;
             RefreshCatalog();
             var recordings = rows.Where(row => {
                 SourceRef source;
@@ -436,7 +450,7 @@ namespace ToolDriveOffline
                     && source.version == Num(row, "version");
             }).Select(row => sources[Num(row, "recordingId")]).Distinct().ToArray();
             var found = await Task.WhenAll(recordings.Select(TryArchive));
-            if (albumSession != session || latestRequest != request) return;
+            if ((!resume && albumSession != session) || latestRequest != request) return;
             var manifests = found.Where(entry => entry.Value != null).ToDictionary(entry => entry.Key, entry => entry.Value);
             int start = Get(body, "order") == null ? 0 : -1;
             long wanted = Num(body, "order");
@@ -452,22 +466,24 @@ namespace ToolDriveOffline
                 if (order < 0 || order > 999 || title.Length == 0 || title.Length > 300) continue;
                 if (start == -1 && order == wanted) start = queue.Count;
                 queue.Add(new MediaTrack { number = (int)order + 1, title = title, durationSeconds = track.durationSeconds,
-                    remote = track.remote, mime = track.mime });
+                    remote = track.remote, mime = track.mime,
+                    resumeId = Num(row, "recordingId") + ":" + track.number });
             }
             if (queue.Count == 0 || start < 0)
             {
                 const string error = "This selection couldn’t be played. Check your connection and catalog updates.";
-                Send("archiveAlbumResult", new {session, playError = error});
+                if (!resume) Send("archiveAlbumResult", new {session, playError = error});
                 throw Problem(error);
             }
-            Queue(request, Str(body, "title") + " · The TDP Live Album", "album", queue, start);
-            Send("archiveAlbumResult", new {session, started = true});
+            var label = resume ? Str(body, "venue") : Str(body, "title") + " · The TDP Live Album";
+            Queue(request, label, "album", queue, start, new { albumId });
+            if (!resume) Send("archiveAlbumResult", new {session, started = true});
         }
         static void Launch(string path)
         {
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
         }
-        void Queue(long request, string label, string origin, List<MediaTrack> tracks, int start)
+        void Queue(long request, string label, string origin, List<MediaTrack> tracks, int start, object recording)
         {
             if (disposed || request != latestRequest)
                 return;
@@ -480,11 +496,12 @@ namespace ToolDriveOffline
                     var id = Guid.NewGuid().ToString("N");
                     handles.Add(id, track);
                     entries.Add(new { track.title, track.durationSeconds,
+                                      resumeId = track.resumeId ?? track.number.ToString(CultureInfo.InvariantCulture),
                                       url = "https://media.tooldrive.invalid/" + id });
                 }
             }
             Send("windowsMediaReply",
-                 new { request, context = label, origin, tracks = entries, startIndex = start });
+                 new { request, context = label, origin, recording, tracks = entries, startIndex = start });
         }
         public async Task HandleAsync(string channel, Dictionary<string, object> body)
         {
@@ -507,7 +524,7 @@ namespace ToolDriveOffline
                         latestRequest = 0;
                         ReleaseHandles();
                     }
-                    else if (action == "beginTrack" || action == "seekTrack")
+                    else if (action == "beginTrack" || action == "seekTrack" || action == "forceDecode")
                         PlaybackPosition(action, Str(body, "handle"));
                     else if (action == "load")
                     {
@@ -516,9 +533,9 @@ namespace ToolDriveOffline
                         long number = Num(body, "trackNumber");
                         var start = number > 0 ? tracks.FindIndex(track => track.number == number) : 0;
                         if (start < 0) throw Problem("This track is no longer available in the recording.");
-                        Queue(request, s.Title, "archive", tracks, start);
+                        Queue(request, s.Title, "archive", tracks, start, new { s.showId, s.sourceId });
                     }
-                    else if (action == "loadAlbum")
+                    else if (action == "loadAlbum" || action == "resumeAlbum")
                         await PlayAlbum(body, request);
                     else if (action == "playLibrary")
                         PlayLibrary(body, request);

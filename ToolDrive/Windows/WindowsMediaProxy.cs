@@ -76,7 +76,17 @@ namespace ToolDriveOffline
                     // Close the old response when the replacement byte range actually opens.
                     seekHandle = handle;
                 }
+                else if (action == "forceDecode" && !handles[handle].forceDecode)
+                {
+                    // Retire any direct stream or passthrough cache before the browser retries.
+                    handles[handle].forceDecode = true;
+                    DropReaders(id => id == handle);
+                    if (activeDecode != null && activeDecode.Source == handles[handle])
+                        ReplaceDecoderSession();
+                    if (seekHandle == handle) seekHandle = null;
+                }
             }
+            if (action == "forceDecode") Send("audioDecodeReady", new { handle });
         }
         public async Task<WindowsMediaResponse> OpenAsync(Uri uri, string method, string range)
         {

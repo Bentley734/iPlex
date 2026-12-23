@@ -1,0 +1,51 @@
+# iPlex playback on Windows
+
+## Resume playback
+
+Open Movies or TV Shows to find Continue Watching. Select a card to resume, or open a title’s details to play it from the beginning. Hover over a card or focus it with Tab to reveal the remove button.
+
+iPlex reads playback positions from the selected Plex server and sends progress every five seconds during playback, as well as on pause, seek, stop and completion. Other players must use the same Plex account and server. The server applies its own rules for minimum progress and completion. Removing a card uses Plex’s Remove from Continue Watching action. Mark Watched and Mark Unwatched remain separate commands.
+
+The app saves a local copy and queues changes while offline. When the server reconnects, a newer server viewing takes precedence over a queued change. New downloads retain their Plex identity. Older downloads without an identity keep local positions only.
+
+Music, Downloads and Tool Drive have separate Continue Listening shelves. These positions stay on this Windows profile. A playlist resumes the same track occurrence after reordering. To remove an entry, hover or focus the card and select ×. This leaves the source media in place.
+
+## Player controls
+
+The native player opens inside iPlex. Move the pointer or press a key to bring back the controls after two seconds of inactivity. Use the captions button for subtitles. The ellipsis menu contains Compatibility Mode and any available versions.
+
+| Key | Action |
+| --- | --- |
+| Space | Play or pause |
+| Left or Right | Skip ten seconds |
+| Up or Down | Adjust volume |
+| M | Mute or restore sound |
+| F | Toggle fullscreen |
+| P | Toggle Picture in Picture |
+| Escape | Return from fullscreen or PiP, or close inline video |
+
+PiP stays above other windows. Drag the picture to move it and drag any edge or corner to resize it. Use Return to player to continue in the main window. Compatibility playback uses the app window for PiP.
+
+Settings shares the equalizer between Music and Tool Drive. Movies and TV use independent audio outputs. The bundled decoders handle additional formats without installing a system codec pack. Some music formats must download and decode into the local playback cache before starting. The cache limits each input and decoded file to about 2 GiB. Formats, profiles, hardware and Plex server settings can affect playback.
+
+## Appearance
+
+Select the sidebar icon at the lower left to show or hide navigation. The previous width returns when you reopen it.
+
+Under **Settings → Liquid Glass → Wallpaper**, select **Choose Image…** to import a local image up to 25 MB. The app stores a resized copy in the Windows profile. Select a thumbnail to switch backgrounds, adjust Dimming, or choose Remove Custom Image. The OLED theme keeps a black background and retains the saved wallpaper for Liquid Glass.
+
+## Windows verification
+
+Build with `scripts/build-windows-release.ps1` in Windows PowerShell 5.1. In addition to the pinned iPlex playback archive, the build verifies the VideoLAN.LibVLC.Windows 3.0.24 package and extracts its matching transcode and smem plugins for x86, x64 and ARM64. Both inputs can be cached in `build/upstream`.
+
+Run from the repository root after building. The integration checks use synthetic fixtures and mock Plex requests.
+
+```powershell
+node --test Windows/Tests/MusicContinue.test.cjs Windows/Tests/ToolDriveContinue.test.cjs Windows/Tests/VideoContinue.test.cjs
+powershell.exe -NoProfile -File Windows/Tests/run-video-checks.ps1
+powershell.exe -NoProfile -File Windows/Tests/run-video-sync-checks.ps1
+powershell.exe -NoProfile -File Windows/Tests/ToolDriveAudioChecks.ps1 -AppPath dist/iPlex.exe
+powershell.exe -NoProfile -File Windows/Tests/run-codec-checks.ps1 -FFmpegPath "C:\path\to\ffmpeg.exe"
+```
+
+FFmpeg generates the test media. End users do not need to install it.

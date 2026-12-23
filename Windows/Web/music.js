@@ -82,6 +82,21 @@
   const layout = document.documentElement;
   const separator = get('sidebar-resize');
   const sidebarWidth = () => Math.round(separator.getBoundingClientRect().left - document.body.getBoundingClientRect().left);
+  const sidebarToggle = get('sidebar-toggle');
+  function setSidebarHidden(hidden) {
+    layout.toggleAttribute('data-sidebar-hidden', hidden);
+    get('library-sidebar').inert = separator.inert = hidden;
+    sidebarToggle.setAttribute('aria-expanded', String(!hidden));
+    sidebarToggle.title = hidden ? 'Show sidebar' : 'Hide sidebar';
+    sidebarToggle.setAttribute('aria-label', sidebarToggle.title);
+  }
+  try { setSidebarHidden(localStorage.getItem('musicroom-sidebar-hidden') === 'true'); } catch {}
+  sidebarToggle.onclick = () => {
+    const hidden = !layout.hasAttribute('data-sidebar-hidden');
+    setSidebarHidden(hidden);
+    if (!hidden) updateSidebar(savedSidebarWidth);
+    try { localStorage.setItem('musicroom-sidebar-hidden', String(hidden)); } catch {}
+  };
   let sidebarDrag = null;
   let savedSidebarWidth = 0;
 
@@ -376,7 +391,89 @@
     return handle;
   }
 
+  // Keep every shelf reachable with just a mouse when scrollbars are hidden.
+  for (const strip of document.querySelectorAll('.listening-items, #continue-video-items, #pinned-items')) {
+    const title = strip.previousElementSibling;
+    const heading = node('div', '', 'shelf-heading');
+    const arrows = [-1, 1].map(direction => {
+      const arrow = button(direction < 0 ? '‹' : '›', () => strip.scrollBy({
+        left:direction * strip.clientWidth * .85,
+        behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+      }));
+      arrow.setAttribute('aria-label', (direction < 0 ? 'Previous items in ' : 'Next items in ') + title.textContent);
+      return arrow;
+    });
+    strip.before(heading);
+    heading.append(title, ...arrows);
+    function syncArrows() {
+      const end = strip.scrollWidth - strip.clientWidth;
+      arrows[0].hidden = arrows[1].hidden = end <= 1;
+      arrows[0].disabled = strip.scrollLeft <= 1;
+      arrows[1].disabled = strip.scrollLeft >= end - 1;
+    }
+    strip.addEventListener('scroll', syncArrows, {passive:true});
+    new ResizeObserver(syncArrows).observe(strip);
+    new MutationObserver(syncArrows).observe(strip, {childList:true});
+    syncArrows();
+  }
+
+  function listeningVisibility() {
+    get('continue-listening').hidden = !get('continue-listening-items').childElementCount ||
+      Boolean(album || group || launchPreview || get('search').value.trim());
+    get('offline-listening').hidden = !get('offline-listening-items').childElementCount ||
+      Boolean(get('downloads-search').value.trim());
+  }
+  get('downloads-search').addEventListener('input', listeningVisibility);
+  window.musicListening = ({offline, items}) => {
+    const strip = get(offline ? 'offline-listening-items' : 'continue-listening-items');
+    const previous = new Map(Array.from(strip.children, card => [card.dataset.key, card]));
+    const focused = strip.contains(document.activeElement) ? document.activeElement : null;
+    items.forEach((item, i) => {
+      let card = previous.get(item.id);
+      const key = JSON.stringify([item.title, item.artist, item.context, item.artwork]);
+      if (!card || card.dataset.text !== key) {
+        card = node('div', '', 'listening-card');
+        card.dataset.key = item.id;
+        card.dataset.text = key;
+        const play = button('', () => {
+          if (offline) {
+            player.checkpoint();
+            player.prepareAudio();
+            host({action:'offlinePlay', source:'continue', media:item.id});
+          } else playLibraryRow(item, 0, true);
+        }, 'listen-resume');
+        const detail = [item.artist, item.title !== item.context ? item.context : ''].filter(Boolean).join(' · ');
+        const label = node('span', '', 'listen-info');
+        label.append(node('strong', item.title || item.context), node('small', detail), node('small', '', 'listen-time'));
+        play.append(cover(item), label, node('progress'));
+        const remove = button('×', () => {
+          player.dismissListening(item.id);
+          host({action:'forgetListening', item:item.id, source:offline ? 'offline' : 'plex'});
+        }, 'listen-forget');
+        remove.title = 'Remove from Continue Listening';
+        remove.setAttribute('aria-label', remove.title + ' · ' + (item.title || item.context));
+        card.append(play, remove);
+      }
+      const bar = card.querySelector('progress');
+      bar.hidden = !item.duration;
+      bar.max = item.duration || 1;
+      bar.value = item.seconds;
+      bar.setAttribute('aria-label', 'Listening progress');
+      const where = item.seconds ? 'Resume at ' + time(item.seconds) : 'Play next track';
+      card.querySelector('.listen-time').textContent = where;
+      card.firstChild.title = [item.title, item.artist, item.context, where].filter(Boolean).join(' · ');
+      if (strip.children[i] !== card) strip.insertBefore(card, strip.children[i] || null);
+    });
+    while (strip.children.length > items.length) strip.lastChild.remove();
+    if (focused && document.activeElement !== focused) {
+      const target = focused.isConnected ? focused : strip.querySelector('.listen-resume') || get(offline ? 'downloads-search' : 'search');
+      target.focus({preventScroll:true});
+    }
+    listeningVisibility();
+  };
+
   function renderPins() {
+    listeningVisibility();
     get('pinned-shelf').hidden = !pins.length || Boolean(album || group || get('search').value.trim());
     const key = JSON.stringify([Boolean(launchPreview),pins]);
     if (key === pinnedKey) return;
@@ -421,10 +518,11 @@
     const {item, playNext, startIndex} = pendingEnqueue;
     pendingEnqueue = null;
     if (startIndex !== undefined || !nowQueue.length || playbackState.status === 'finished') {
+      player.checkpoint();
       nowQueue.forEach(player.releaseTrack);
       playing = item;
       const revision = player.reset(reply.context, 'plex');
-      player.queue({...reply, origin:'plex'}, startIndex ?? 0, revision, null, startIndex !== undefined || playNext);
+      player.queue({...reply, origin:'plex'}, startIndex ?? 0, revision, reply.position, startIndex !== undefined || playNext);
     } else player.enqueue(reply.tracks, playNext);
     status(startIndex !== undefined ? '' : playNext ? 'Added to Play Next.' : 'Added to the queue.');
   };
@@ -442,12 +540,13 @@
     }
   }, {root:get('scroll')});
 
-  function playLibraryRow(item, startIndex = 0) {
+  function playLibraryRow(item, startIndex = 0, resume = false) {
     if (launchPreview || replacingPreview || pendingEnqueue || pendingAlbum) return;
     player.prepareAudio();
     const id = --enqueueSequence;
     pendingEnqueue = {id, item, startIndex};
-    host({action:'enqueue', id, album:item.id});
+    if (resume) status('Resuming…');
+    host({action:resume ? 'resumeListening' : 'enqueue', id, album:item.id});
   }
   window.openGlobalMusicResult = item => {
     window.plexVideoExit();
@@ -604,6 +703,7 @@
     player.prepareAudio();
     playRequest = ++request;
     pendingAlbum = album;
+    player.checkpoint();
     host({action:'play', id:playRequest, album:album.id, index});
   }
   let pendingAlbum = null;
@@ -622,7 +722,7 @@
     nowQueue = reply.tracks;
     footerKey = '';
     const revision = player.reset(reply.context, 'offline');
-    player.queue(reply, 0, revision, null);
+    player.queue(reply, 0, revision, reply.position);
   };
   window.musicEntries = reply => {
     if (reply.id !== request || album) return;
@@ -701,10 +801,12 @@
     quick.value = state.libraryId || previewLibrary?.library || '';
     quick.hidden = !musicChoices.length;
     quick.disabled = !state.libraryId || state.loadingLibraries;
+    window.musicListening({offline:false, items:state.listening || []});
     pins = state.pins || [];
     renderPins();
     const before = launchPreview;
     launchPreview = state.preview || null;
+    listeningVisibility();
     get('browser').hidden = !state.libraryId && !launchPreview;
     get('welcome').hidden = !get('browser').hidden;
     if (get('browser').hidden) renderMusicPage();
@@ -908,7 +1010,6 @@
   }
   const archiveEQInputs = [...document.querySelectorAll('[data-archive-eq]')];
   let archiveQueueKey = '';
-  let archiveRevision;
   function setArchiveTools(active) {
     for (const id of ['archive-eq-toggle', 'archive-visualizer-toggle', 'archive-stop']) get(id).hidden = !active;
     for (const id of ['signal-path-button', 'lyrics-button']) get(id).hidden = active;
@@ -926,14 +1027,6 @@
     get('now-album').textContent = '';
     renderNowTransport(state);
     get('now-play').disabled = !state.canToggle;
-    if (state.revision !== archiveRevision) {
-      archiveRevision = state.revision;
-      get('archive-eq-preset').value = 'flat';
-      for (const input of archiveEQInputs) {
-        if (input.type === 'checkbox') input.checked = false;
-        else input.value = 0;
-      }
-    }
     const tracks = state.tracks || [];
     const key = JSON.stringify(tracks);
     const queue = get('now-queue-list');
@@ -1228,22 +1321,12 @@
     get('archive-eq-toggle').setAttribute('aria-expanded', String(!panel.hidden));
   };
   get('archive-stop').onclick = () => archiveTransportCommand({action:'close'});
-  function updateArchiveEQ() {
-    const values = Object.fromEntries(archiveEQInputs.map(control => [
-      control.dataset.archiveEq, control.type === 'checkbox' ? control.checked : Number(control.value)
-    ]));
-    get('archive-eq-preset').value = Object.keys(eqPresets).find(preset =>
-      eqPresets[preset].every((gain, index) => values[bands[index]] === gain)) || 'custom';
-    archiveTransportCommand({action:'eq', values});
-  }
-  for (const input of archiveEQInputs) input.oninput = updateArchiveEQ;
-  get('archive-eq-preset').onchange = event => {
-    const preset = eqPresets[event.target.value];
-    if (!preset) return;
-    preset.forEach((gain, index) => { archiveEQInputs[index].value = gain; });
-    if (event.target.value === 'flat') archiveEQInputs[3].checked = false;
-    updateArchiveEQ();
+  for (const input of archiveEQInputs) input.oninput = () => {
+    if (input.type === 'checkbox') get('eq-magik').checked = input.checked;
+    else get(input.dataset.archiveEq).value = input.value;
+    updateEQ();
   };
+  get('archive-eq-preset').onchange = event => chooseEQPreset(event.target.value);
   get('playing').onclick = () => {
     if (nowPlaying.open || (archiveTransportActive ? !archiveTransportState.visible : !playing)) return;
     setArchiveTools(archiveTransportActive);
@@ -1553,7 +1636,13 @@
     }
     get('eq-preset').value = Object.keys(eqPresets).find(name =>
       eqPresets[name].every((gain, index) => settings[bands[index]] === gain)) || 'custom';
+    get('archive-eq-preset').value = get('eq-preset').value;
+    for (const input of archiveEQInputs) {
+      if (input.type === 'checkbox') input.checked = settings.magik;
+      else input.value = settings[input.dataset.archiveEq];
+    }
     player.eq(settings);
+    archiveTransportCommand({action:'eq', values:settings});
     try { localStorage.setItem('musicroom-eq', JSON.stringify(settings)); } catch {}
   }
   function chooseEQPreset(preset) {

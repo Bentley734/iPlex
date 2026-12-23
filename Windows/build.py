@@ -7,7 +7,7 @@ import struct
 import subprocess
 import sys
 import tempfile
-from zipfile import ZipFile, ZIP_DEFLATED
+from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 from io import BytesIO
 
 ROOT = Path(__file__).resolve().parent
@@ -37,6 +37,35 @@ def make_icon(png, destination):
             offset += len(part)
         destination.write_bytes(header + b"".join(parts))
 
+
+
+# Keep these separate from the immutable playback archives in the Windows release.
+# smem delivers decoded PCM to iPlex without any file or network output modules.
+def package_audio_codecs(package, architecture, destination):
+    with ZipFile(destination, "w") as archive:
+        for name in ("transcode", "smem"):
+            relative = f"plugins/stream_out/libstream_out_{name}_plugin.dll"
+            archive.writestr(ZipInfo(relative), package.read(f"build/{architecture}/{relative}"), ZIP_DEFLATED)
+
+
+def windows_audio_codecs(target):
+    package = ROOT.parent / "build/upstream" / VLC_PACKAGE.name
+    if not package.is_file():
+        package.parent.mkdir(parents=True, exist_ok=True)
+        url = f"https://api.nuget.org/v3-flatcontainer/videolan.libvlc.windows/3.0.24/{package.name.lower()}"
+        with tempfile.TemporaryDirectory(dir=package.parent) as temp:
+            download = Path(temp) / package.name
+            subprocess.run(["curl.exe", "--fail", "--location", "--retry", "3", "--connect-timeout", "30",
+                            "--max-time", "300", "--output", str(download), url], check=True)
+            if hashlib.sha256(download.read_bytes()).hexdigest() != VLC_DIGEST:
+                raise SystemExit("Downloaded VideoLAN package did not match the pinned checksum.")
+            download.replace(package)
+    with package.open("rb") as source:
+        if hashlib.sha256(source.read()).hexdigest() != VLC_DIGEST:
+            raise SystemExit("The VideoLAN package did not match the pinned checksum.")
+        with ZipFile(source) as vlc:
+            for arch in ("x86", "x64", "arm64"):
+                package_audio_codecs(vlc, arch, target / f"Desktop.AudioCodec-{arch}.zip")
 
 
 def package_vlc(package, architecture, destination):
@@ -132,6 +161,9 @@ def main():
                 archive = stage / f"VLC-{arch}.zip"
                 package_vlc(vlc, arch, archive)
                 embed(archive, archive.name)
+                codecs = stage / f"AudioCodec-{arch}.zip"
+                package_audio_codecs(vlc, arch, codecs)
+                embed(codecs, codecs.name)
         for arch in ("x86", "x64"):
             name = f"Lossless-{arch}.exe"
             embed(args.codecs / name, name)
@@ -182,4 +214,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 3 and sys.argv[1] == "--audio-codecs":
+        windows_audio_codecs(Path(sys.argv[2]))
+    else:
+        main()

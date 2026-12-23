@@ -1,0 +1,95 @@
+#archive-continue[hidden] { display: none; }
+#archive-continue {
+  min-width: 0;
+  margin: 0 0 16px;
+}
+#archive-continue-title {
+  margin: 0 0 7px;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -.02em;
+}
+#archive-continue-list {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding-bottom: 5px;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+.archive-resume-card {
+  flex: 0 0 min(270px, 93%);
+  min-width: 0;
+  position: relative;
+  scroll-snap-align: start;
+  background: var(--iplex-control, var(--panel));
+  border: 1px solid var(--iplex-glass-edge, var(--line));
+  border-radius: 13px;
+}
+#archive-continue button {
+  border: none;
+  background: transparent;
+  color: var(--text);
+  box-shadow: none;
+}
+#archive-continue button:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--accent, var(--amber)) 12%, transparent);
+}
+#archive-continue button:focus-visible {
+  outline: 2px solid var(--accent, var(--amber));
+  outline-offset: -3px;
+}
+#archive-continue .archive-resume-play {
+  display: grid;
+  width: 100%;
+  gap: 4px;
+  padding: 12px 14px;
+  text-align: left;
+  border-radius: inherit;
+  font-size: 13px;
+  line-height: 1.3;
+}
+.archive-resume-play :is(strong, span) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.archive-resume-play strong { padding-right: 23px; }
+.archive-resume-play span { color: var(--muted); font-weight: 400; }
+.archive-resume-play span:last-of-type { color: var(--accent, var(--amber)); font-weight: 600; }
+.archive-resume-play progress {
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border: none;
+  margin-top: 5px;
+}
+.archive-resume-play progress::-webkit-progress-bar {
+  background: color-mix(in srgb, var(--text) 16%, transparent);
+  border-radius: 2px;
+}
+.archive-resume-play progress::-webkit-progress-value {
+  background: var(--accent, var(--amber));
+  border-radius: 2px;
+}
+#archive-continue .archive-resume-dismiss {
+  position: absolute;
+  inset: 3px 3px auto auto;
+  height: 30px;
+  width: 30px;
+  padding: 0;
+  font-size: 18px;
+  color: var(--muted);
+}
+@media (hover: hover) and (pointer: fine) {
+  #archive-continue .archive-resume-dismiss {
+    opacity: 0;
+    pointer-events: none;
+  }
+  #archive-continue .archive-resume-card:is(:hover, :has(:focus-visible)) .archive-resume-dismiss {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}

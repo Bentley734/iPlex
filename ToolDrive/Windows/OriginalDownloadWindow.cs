@@ -73,7 +73,7 @@ namespace ToolDriveOffline
             if (download != null || importing || !Allowed(e.DownloadOperation.Uri)) { e.Cancel = true; return; }
             string name = Path.GetFileName(e.ResultFilePath);
             string extension = Path.GetExtension(name).ToLowerInvariant();
-            if (Array.IndexOf(new[] { ".zip", ".flac", ".mp3", ".aac", ".m4a", ".mp4", ".wav", ".wave", ".alac", ".aif", ".aiff", ".aifc", ".caf" }, extension) < 0)
+            if (extension != ".zip" && !WindowsMediaService.IsAudioExtension(extension))
             { e.Cancel = true; status.Text = "Choose an audio file or ZIP."; return; }
             try
             {

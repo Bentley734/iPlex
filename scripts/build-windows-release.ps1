@@ -86,7 +86,10 @@ $upstreamAssembly = [Reflection.Assembly]::ReflectionOnlyLoadFrom((Join-Path $so
 $resourceNames = @($assembly.GetManifestResourceNames() | Sort-Object)
 $expectedResourceNames = @($provenance.embedded_resources_sha256.PSObject.Properties.Name | Sort-Object)
 if (Compare-Object $resourceNames $expectedResourceNames) { throw 'Embedded resource names differ from provenance.' }
-if (Compare-Object $resourceNames @($upstreamAssembly.GetManifestResourceNames() | Sort-Object)) { throw 'An upstream playback resource is missing.' }
+$audioPlugins = @('Desktop.AudioCodec-x86.zip', 'Desktop.AudioCodec-x64.zip', 'Desktop.AudioCodec-arm64.zip')
+if (Compare-Object $resourceNames (@($upstreamAssembly.GetManifestResourceNames()) + $audioPlugins)) { throw 'A playback resource is missing or unexpected.' }
+$vlcPackage = Join-Path $sourceRoot 'build\upstream\VideoLAN.LibVLC.Windows.3.0.24.nupkg'
+if ((File-Hash $vlcPackage) -ne $provenance.audio_plugin_package_sha256) { throw 'VideoLAN package changed during the build.' }
 $runtimeCount = 0
 $applicationResources = @('Desktop.site.zip', 'Desktop.ToolDrive.site.zip', 'Desktop.ToolDrive.catalog.json')
 foreach ($resource in $provenance.embedded_resources_sha256.PSObject.Properties) {
@@ -94,6 +97,21 @@ foreach ($resource in $provenance.embedded_resources_sha256.PSObject.Properties)
     try { $hash = Stream-Hash $stream } finally { $stream.Dispose() }
     if ($hash -ne $resource.Value) { throw ('Embedded resource differs from provenance: ' + $resource.Name) }
     if ($applicationResources -contains $resource.Name) { continue }
+    if ($audioPlugins -contains $resource.Name) {
+        $arch = $resource.Name.Split('-')[1].Split('.')[0]
+        $vendor = [IO.Compression.ZipFile]::OpenRead($vlcPackage)
+        $plugins = [IO.Compression.ZipArchive]::new($assembly.GetManifestResourceStream($resource.Name), [IO.Compression.ZipArchiveMode]::Read)
+        try {
+            if ($plugins.Entries.Count -ne 2) { throw 'Unexpected number of AudioCodec plugins.' }
+            foreach ($name in 'transcode', 'smem') {
+                $path = "plugins/stream_out/libstream_out_$($name)_plugin.dll"
+                if ((Entry-Hash $plugins.GetEntry($path)) -ne (Entry-Hash $vendor.GetEntry("build/$arch/$path"))) {
+                    throw "Audio plugin differs from the pinned VideoLAN build: $arch/$name"
+                }
+            }
+        } finally { $plugins.Dispose(); $vendor.Dispose() }
+        continue
+    }
     $stream = $upstreamAssembly.GetManifestResourceStream($resource.Name)
     try { $upstreamResourceHash = Stream-Hash $stream } finally { $stream.Dispose() }
     if ($hash -ne $upstreamResourceHash) { throw ('Playback runtime changed from the pinned release: ' + $resource.Name) }
@@ -200,6 +218,7 @@ $validation = [ordered] @{
     artifact_bytes = (Get-Item -LiteralPath $package).Length
     executable_sha256 = $exeHash
     preserved_runtime_resources = $runtimeCount
+    verified_audio_plugin_archives = $audioPlugins.Count
     embedded_web_files_verified = $webFiles.Count
     embedded_artwork_files_verified = $mainAssets.Count
     tool_drive_source_files_verified = $toolDriveFiles.Count

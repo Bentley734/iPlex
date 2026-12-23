@@ -23,6 +23,7 @@ namespace MusicRoom
         int normalStyle;
         string normalTitle;
         bool keepOnTop = true;
+        VideoPipGesture pipGesture;
 
         internal VideoWindowMode Mode { get; private set; }
 
@@ -47,6 +48,7 @@ namespace MusicRoom
                 }
                 if (Mode == VideoWindowMode.Floating)
                 {
+                    if (pipGesture != null) { pipGesture.Dispose(); pipGesture = null; }
                     floatingBounds = window.WindowState == FormWindowState.Normal ? window.Bounds : window.RestoreBounds;
                     var menu = GetSystemMenu(window.Handle, false);
                     DeleteMenu(menu, ReturnToPlayer, 0);
@@ -64,16 +66,17 @@ namespace MusicRoom
                 }
                 else if (mode == VideoWindowMode.Floating)
                 {
-                    ApplyStyle(normalStyle);
+                    ApplyStyle(normalStyle & ~WindowFrame);
                     var area = display.WorkingArea;
                     var scale = window.DeviceDpi / 96.0;
                     int width = Math.Min(area.Width, (int)Math.Ceiling(480 * scale));
-                    int height = Math.Min(area.Height, (int)Math.Ceiling(310 * scale));
+                    int height = Math.Min(area.Height, width * 9 / 16);
                     window.MinimumSize = new Size((int)(260 * scale), (int)(170 * scale));
                     window.Bounds = area.Contains(floatingBounds) && !floatingBounds.IsEmpty ? floatingBounds :
                         new Rectangle(area.Right - width - 20, area.Top + 20, width, height);
                     window.TopMost = keepOnTop;
                     window.Text = "iPlex · Picture in Picture";
+                    pipGesture = new VideoPipGesture(window, point => false);
                     var menu = GetSystemMenu(window.Handle, false);
                     AppendMenu(menu, 0, ReturnToPlayer, "Return to Player");
                     AppendMenu(menu, keepOnTop ? 8u : 0u, ToggleOnTop, "Keep on Top");

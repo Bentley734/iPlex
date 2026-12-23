@@ -18,6 +18,11 @@ namespace MusicRoom
             public string detail { get; set; }
             public string kind { get; set; }
             public List<OfflineFile> files { get; set; }
+            // Older downloads have no Plex identity and keep their private position.txt.
+            public string videoScope { get; set; }
+            public string videoServer { get; set; }
+            public string videoLibrary { get; set; }
+            public Dictionary<string, object> video { get; set; }
         }
 
         sealed class OfflineFile
@@ -34,6 +39,7 @@ namespace MusicRoom
             public string error { get; set; }
             internal string Action;
             internal string ServerID;
+            internal string VideoOwner;
             internal string Section;
             internal Dictionary<string, object> Body;
         }
@@ -72,28 +78,45 @@ namespace MusicRoom
 
         void PublishOffline()
         {
-            Send("offlineState", new { items = OfflineItems().OrderBy(row => row.title).Select(row => new {
+            var downloads = OfflineItems().OrderBy(row => row.title).ToArray();
+            var available = new HashSet<string>(downloads.Where(row => row.kind == "music").Select(row => row.id));
+            if (ListeningRows("downloads").RemoveAll(row => !available.Contains(row.collection)) > 0) SaveListening(true);
+            Send("musicListening", new { offline = true, items = ListeningSnapshot(true) });
+            Send("offlineState", new { items = downloads.Select(row => new {
                 row.id, row.title, row.detail, row.kind, tracks = row.files.Count,
-                resume = row.kind != "music" ? OfflinePosition(row.id) : 0
+                resume = row.kind != "music" ? OfflinePosition(row) : 0
             }).ToArray(), busy = offlineJob != null, message = offlineMessage, progress = offlineProgress, pending = offlinePending.ToArray(), failed = offlineFailures.ToArray() });
         }
 
         internal void RefreshOffline() { PublishOffline(); }
 
+        OfflineItem playingDownload;
+
         internal Uri OfflineVideo(string id)
         {
-            OfflineItem item = OfflineItems().FirstOrDefault(row => row.id == id && row.kind != "music");
-            return item == null ? null : new Uri(Path.Combine(OfflineRoot, item.id, item.files[0].name));
+            playingDownload = OfflineItems().FirstOrDefault(row => row.id == id && row.kind != "music");
+            return playingDownload == null ? null : new Uri(Path.Combine(OfflineRoot, id, playingDownload.files[0].name));
         }
 
         internal double OfflinePosition(string id)
         {
-            Guid parsed;
-            if (!Guid.TryParseExact(id, "N", out parsed)) return 0;
+            var item = playingDownload != null && playingDownload.id == id ? playingDownload :
+                OfflineItems().FirstOrDefault(row => row.id == id && row.kind != "music");
+            return item == null ? 0 : OfflinePosition(item);
+        }
+
+        double OfflinePosition(OfflineItem item)
+        {
+            string id = item.id;
+            if (HasVideoIdentity(item))
+            {
+                var saved = videoWatch.Record(item.videoScope, item.videoLibrary, Str(item.video, "key"));
+                if (saved != null) return ResumeSeconds(saved);
+            }
             try
             {
-                string file = Path.Combine(OfflineRoot, id, "position.txt");
-                if (!File.Exists(file)) return 0;
+                string file = OfflinePositionFile(id, item);
+                if (!File.Exists(file)) return HasVideoIdentity(item) ? ResumeSeconds(item.video) : 0;
                 double value;
                 if (Double.TryParse(File.ReadAllText(file), System.Globalization.NumberStyles.Float,
                     System.Globalization.CultureInfo.InvariantCulture, out value) && value >= 5 && value < 2592000) return value;
@@ -103,13 +126,22 @@ namespace MusicRoom
             return 0;
         }
 
-        internal void RememberOfflinePosition(string id, double seconds, bool finished)
+        string OfflinePositionFile(string id, OfflineItem item)
+        {
+            string file = item == null || item.video == null ? "position.txt" :
+                "position-" + VideoScope(item.videoServer) + ".txt";
+            return Path.Combine(OfflineRoot, id, file);
+        }
+
+        internal void RememberOfflinePosition(string id, double seconds, bool finished, string state = "playing")
         {
             Guid parsed;
             if (!Guid.TryParseExact(id, "N", out parsed) || Double.IsNaN(seconds) || Double.IsInfinity(seconds)) return;
+            if (playingDownload != null && playingDownload.id == id && HasVideoIdentity(playingDownload))
+                SaveDownloadedWatch(playingDownload, seconds, finished, state);
             try
             {
-                File.WriteAllText(Path.Combine(OfflineRoot, id, "position.txt"),
+                File.WriteAllText(OfflinePositionFile(id, playingDownload),
                     (finished ? 0 : seconds).ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
             catch (IOException) { }
@@ -149,21 +181,30 @@ namespace MusicRoom
                 }
                 else if (item.kind == "music")
                 {
-                    var tracks = item.files.Select(file =>
+                    var tracks = item.files.Select((file, index) =>
                     {
                         string mime;
                         if (!Mime.TryGetValue(Path.GetExtension(file.name), out mime)) mime = "application/octet-stream";
-                        return new MediaTrack { title = file.title, album = item.title, artist = item.detail,
+                        return new MediaTrack { plexID = (index + 1).ToString(), title = file.title, album = item.title, artist = item.detail,
                             durationSeconds = file.durationSeconds, mime = mime, localPath = Path.Combine(OfflineRoot, item.id, file.name) };
                     }).ToList();
+                    var point = Str(body, "source") == "continue" ? ListeningRows("downloads").FirstOrDefault(x => x.collection == item.id) : null;
+                    int saved = point == null ? -1 : ListeningIndex(tracks, point);
+                    if (Str(body, "source") == "continue" && (saved < 0 || ListeningText(tracks[saved].title) != point.title))
+                    {
+                        Send("offlineError", "The saved track has changed. Open the download to start again.");
+                        return;
+                    }
                     Send("offlineQueue", new { title = item.title, artist = item.detail, context = item.title,
+                        position = saved < 0 ? null : new { trackIndex = saved, trackTitle = tracks[saved].title, point.seconds },
                         origin = "offline", startIndex = 0, tracks = QueueEntries(tracks, item.id, true) });
                 }
                 return;
             }
             offlinePending.Add(new OfflineRequest { id = Guid.NewGuid().ToString("N"),
                 title = String.Concat(Str(body, "title").Take(400)), Action = action, ServerID = selectedServer,
-                Section = selectedSection, Body = new Dictionary<string, object>(body) });
+                Section = selectedSection, VideoOwner = action == "offlineDownloadVideo" ? VideoScope(selectedServer) : "",
+                Body = new Dictionary<string, object>(body) });
             PublishOffline();
             await StartNextOffline();
         }
@@ -211,7 +252,7 @@ namespace MusicRoom
                     else
                     {
                         string section = Str(body, "library"), kind = Str(body, "kind");
-                        if ((kind != "movie" && kind != "episode") || !videoSections.Any(row =>
+                        if (queued.VideoOwner != VideoScope(server.Id) || (kind != "movie" && kind != "episode") || !videoSections.Any(row =>
                             row.id == section && row.type == (kind == "movie" ? "movie" : "show")))
                             throw Problem("Invalid video download.");
                         sources = await WithServer(server, async basis => {
@@ -219,6 +260,10 @@ namespace MusicRoom
                                 server.Token, job.Token, 8 * 1024 * 1024);
                             var row = Metadata(payload, section).FirstOrDefault(match => Str(match, "type") == kind && Str(match, "ratingKey") == key);
                             if (row == null) throw Problem("The video is unavailable.");
+                            item.videoScope = queued.VideoOwner;
+                            item.videoServer = server.Id;
+                            item.videoLibrary = section;
+                            item.video = WatchFromPlex(row);
                             var versions = Rows(Get(row, "Media")).Take(16).ToArray();
                             long index;
                             string requested = Str(body, "version");

@@ -15,7 +15,33 @@ window.windowsPlayback = (() => {
   let opening = false;
   let tone = {};
   const magik = [[315,-0.75],[400,-2.6],[500,-4.75],[630,-7.65],[800,-4.75],[1000,-2.6],[1250,-0.75],[10000,0.15]];
+  // Report playback using only the native handle. The host resolves its library and stable track identity.
+  const mediaHandle = track => /^https:\/\/media\.musicroom\.invalid\/([a-f0-9]{32})$/.exec(track?.url || '')?.[1];
+  let checkpointTrack, checkpointTime = -1, dismissed, completed;
+  function checkpoint(force = true) {
+    const track = tracks[index];
+    if (!track || track.collection === dismissed || track === completed || !['playing','paused'].includes(state)) return;
+    const seconds = decoded ? decodedTime() : current() ? audio.currentTime : 0;
+    if (!Number.isFinite(seconds) || seconds < 5 || (checkpointTrack === track &&
+        Math.abs(seconds - checkpointTime) < (force || state === 'paused' ? 0.05 : 5))) return;
+    const handle = mediaHandle(track);
+    if (!handle) return;
+    checkpointTrack = track;
+    checkpointTime = seconds;
+    const duration = decoded ? decoded.buffer.duration : Number.isFinite(audio.duration) ? audio.duration : track.durationSeconds;
+    window.chrome?.webview?.postMessage({action:'listeningProgress',handle,seconds,duration});
+  }
+  function finishTrack() {
+    completed = tracks[index];
+    const handle = mediaHandle(completed);
+    if (handle && completed.collection !== dismissed)
+      window.chrome?.webview?.postMessage({action:'listeningEnded',handle,next:mediaHandle(tracks[index+1]) || ''});
+  }
+  function dismissListening(key) {
+    if (tracks[index]?.collection === key) dismissed = key;
+  }
   function publish() {
+    checkpoint(false);
     const track = tracks[index] || {};
     window.macPlayerState?.({
       visible: state !== 'closed', status: state, message: error, error, volume: outputVolume,
@@ -171,6 +197,7 @@ window.windowsPlayback = (() => {
     const end = slot.start + slot.buffer.duration - slot.offset;
     slot.node.onended = () => {
       if (slot !== decoded) return;
+      finishTrack();
       slot.node.disconnect();
       slot.node = null;
       if (scheduled) {
@@ -193,11 +220,28 @@ window.windowsPlayback = (() => {
   }
   function setMediaMetadata() {
     if ('mediaSession' in navigator && 'MediaMetadata' in window) {
-      navigator.mediaSession.metadata = new MediaMetadata({title:tracks[index].title,artist:'TOOL',album:collection});
+      navigator.mediaSession.metadata = new MediaMetadata({title:tracks[index].title,artist:tracks[index].artist || '',album:tracks[index].album || collection});
     }
   }
+  let fallbackTrack = null;
+  window.audioDecodeReady = ({handle}) => {
+    if (tracks[index] !== fallbackTrack || !current() || handle !== mediaHandle(fallbackTrack)) return;
+    audio.load();
+    if (wantsPlay) play();
+  };
   function retryOrFail() {
     if (!wantsPlay || !tracks[index] || retryTimer) return;
+    const handle = mediaHandle(tracks[index]);
+    if (handle && fallbackTrack !== tracks[index] && [3,4].includes(audio.error?.code)) {
+      fallbackTrack = tracks[index];
+      attempt++;
+      if (audio.currentTime > 0) resumeAt = audio.currentTime;
+      state = 'loading';
+      error = 'Opening with the built-in audio decoder…';
+      publish();
+      window.chrome.webview.postMessage({channel:'player', body:{action:'forceDecode',handle}});
+      return;
+    }
     if (retries >= 2 || audio.error?.code === MediaError.MEDIA_ERR_DECODE) {
       fail('Audio unavailable or unsupported on this device.');
       return;
@@ -216,6 +260,8 @@ window.windowsPlayback = (() => {
     }, retries * 1000);
   }
   function reset(label, type) {
+    checkpoint();
+    checkpointTrack = dismissed = completed = null;
     cancelRetry();
     clearDecoded();
     revision++; wantsPlay = false; attempt++; expectedURL = ''; audio.pause();
@@ -231,6 +277,7 @@ window.windowsPlayback = (() => {
   }
   function play() {
     if (!tracks[index]) return;
+    if (state === 'finished') completed = checkpointTrack = dismissed = null;
     prepareAudio();
     wantsPlay = true;
     if (opening) return;
@@ -247,6 +294,9 @@ window.windowsPlayback = (() => {
   }
   function select(i, autoplay, startAt = 0) {
     if (!Number.isInteger(i) || !tracks[i]) return;
+    checkpoint();
+    checkpointTrack = completed = null;
+    if (tracks[i].collection !== dismissed) dismissed = null;
     cancelRetry();
     clearDecoded();
     audio.pause();
@@ -255,6 +305,7 @@ window.windowsPlayback = (() => {
     expectedURL = '';
     index=i; attempt++; wantsPlay=autoplay; error=''; state=autoplay?'loading':'paused';
     const track = tracks[i];
+    fallbackTrack = null;
     setMediaMetadata();
     publish();
     if (autoplay && context && filters) {
@@ -349,8 +400,10 @@ window.windowsPlayback = (() => {
     if (!Number.isInteger(position) || !tracks[position]) return;
     const next = tracks.slice();
     const removed = next.splice(position, 1)[0];
+    if (position === index) checkpoint();
     if (!next.length) reset();
     else if (position === index) {
+      state = 'loading';
       tracks = next;
       select(Math.min(position, next.length - 1), position < next.length && wantsPlay);
     } else updateQueue(next);
@@ -388,7 +441,7 @@ window.windowsPlayback = (() => {
   audio.addEventListener('playing',() => { if (current()) {state='playing'; error=''; healthySince=performance.now(); publish();} });
   audio.addEventListener('pause',() => { if (current() && audio.paused && !audio.ended && !wantsPlay) {state='paused'; publish();} });
   audio.addEventListener('waiting',() => { if (current() && wantsPlay) {state='loading'; publish();} });
-  audio.addEventListener('ended',() => { if (current()) { if (index+1<tracks.length) select(index+1,true); else { wantsPlay=false; state='finished'; publish(); } } });
+  audio.addEventListener('ended',() => { if (current()) { finishTrack(); if (index+1<tracks.length) select(index+1,true); else { wantsPlay=false; state='finished'; publish(); } } });
   audio.addEventListener('error',() => { if (current() && audio.error) retryOrFail(); });
   if ('mediaSession' in navigator) {
     for (const [key,handler] of Object.entries({play,pause,previoustrack:()=>select(index-1,true),nexttrack:()=>select(index+1,true),
@@ -397,6 +450,7 @@ window.windowsPlayback = (() => {
     }
   }
   function release() {
+    checkpoint();
     clearDecoded(); clearInterval(decodedUpdates);
     cancelRetry(); clearInterval(meter); meter=0; wantsPlay=false; attempt++; audio.pause();
     audio.removeAttribute('src'); audio.load();
@@ -405,5 +459,5 @@ window.windowsPlayback = (() => {
   window.addEventListener('pagehide', release, {once:true});
   window.addEventListener('beforeunload', release, {once:true});
   const decodedUpdates=setInterval(()=>{ if (decoded?.node) publish(); },250);
-  return {prepareAudio,action,visualize,eq,queue,reset,fail,enqueue,releaseTrack, get sampleRate(){return context?.sampleRate;}, get queueItems(){return tracks;}, get revision(){return revision;}, get origin(){return origin;}};
+  return {checkpoint,dismissListening,prepareAudio,action,visualize,eq,queue,reset,fail,enqueue,releaseTrack, get sampleRate(){return context?.sampleRate;}, get queueItems(){return tracks;}, get revision(){return revision;}, get origin(){return origin;}};
 })();

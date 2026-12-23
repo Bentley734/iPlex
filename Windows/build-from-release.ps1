@@ -6,6 +6,8 @@ Run in Windows PowerShell 5.1 with Python 3 on PATH. Download the official v0.1.
 release separately, then pass its path with -UpstreamArchive. Its pinned SHA-256
 is checked before any resource is reused. Application code and Web files always
 come from the current checkout; the fixed dark app icon comes from Assets.
+The matching PCM plugins come from the pinned VideoLAN package. For an offline
+build put VideoLAN.LibVLC.Windows.3.0.24.nupkg in build\upstream.
 .EXAMPLE
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Windows\build-from-release.ps1 -UpstreamArchive .\build\upstream\iPlex.Windows.zip
 #>
@@ -126,6 +128,11 @@ foreach ($resourceName in $resourceNames) {
     } finally { $inputStream.Dispose() }
 }
 
+$codecBuilder = Join-Path $PSScriptRoot 'build.py'
+& python.exe -B $codecBuilder --audio-codecs $resources
+if ($LASTEXITCODE -ne 0) { throw 'Packaging the pinned VideoLAN audio plugins failed.' }
+$resourceNames += @('Desktop.AudioCodec-x86.zip', 'Desktop.AudioCodec-x64.zip', 'Desktop.AudioCodec-arm64.zip')
+
 $darkPng = Join-Path $sourceRoot 'Assets\prismatic-note-dark.png'
 $darkIcon = Join-Path $stage 'prismatic-note-dark.ico'
 $mainAssets = [ordered]@{}
@@ -148,7 +155,7 @@ $sources = @(Get-ChildItem -LiteralPath (Join-Path $sourceRoot 'Windows') -Filte
 $sources += @(Get-ChildItem -LiteralPath (Join-Path $sourceRoot 'ToolDrive\Windows') -Filter '*.cs' -File | Sort-Object Name)
 $sourceInputs = @($sources) + @(Get-ChildItem -LiteralPath (Join-Path $sourceRoot 'Windows\Web') -File | Where-Object { $_.Extension.ToLowerInvariant() -in '.js', '.html', '.css' })
 $sourceInputs += @(Get-Item -LiteralPath @($mainAssets.Values)) + $toolDriveFiles
-$sourceInputs += Get-Item -LiteralPath $integration, (Join-Path $sourceRoot 'ToolDrive\Desktop\archive.css'), (Join-Path $sourceRoot 'ToolDrive\Desktop\archive.js'), $PSCommandPath
+$sourceInputs += Get-Item -LiteralPath $codecBuilder, $integration, (Join-Path $sourceRoot 'ToolDrive\Desktop\archive.css'), (Join-Path $sourceRoot 'ToolDrive\Desktop\archive.js'), $PSCommandPath
 $sourceInputs = @($sourceInputs | Sort-Object FullName -Unique)
 $sourceHashes = [ordered]@{}
 foreach ($file in $sourceInputs | Sort-Object FullName) {
@@ -251,6 +258,7 @@ $provenance = [ordered]@{
     upstream_repository = 'https://github.com/Bentley734/iPlex'
     upstream_runtime_release = 'v0.1.57'
     upstream_archive_sha256 = $releaseSha256
+    audio_plugin_package_sha256 = (Get-FileHash -LiteralPath (Join-Path $sourceRoot 'build\upstream\VideoLAN.LibVLC.Windows.3.0.24.nupkg') -Algorithm SHA256).Hash.ToLowerInvariant()
     application_version = [Diagnostics.FileVersionInfo]::GetVersionInfo($outputExe).FileVersion
     source_commit = $sourceCommit
     built_exe_sha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $outputExe).Hash.ToLowerInvariant()

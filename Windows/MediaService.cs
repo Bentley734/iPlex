@@ -38,11 +38,12 @@ namespace MusicRoom
             public long ratingCount;
             public int number;
             public string plexID, playlistItemID, codec, container;
+            public string collection, collectionKind, collectionTitle, listeningScope;
             public long sampleRate, bitDepth, bitrate, channels;
             public string title, localPath, token, mime, artwork, artist, album;
             public double? durationSeconds;
             public Uri remote;
-            public bool directMp4;
+            public bool directMp4, forceDecode;
             public long readerGeneration;
             public MediaTrack CopyForQueue() { return (MediaTrack)MemberwiseClone(); }
         }

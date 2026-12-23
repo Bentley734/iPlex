@@ -152,7 +152,7 @@ namespace MusicRoom
                 libraryId = selectedSection,
                 toolDriveLibraryId = sections.Any(s => s.id == Pref("toolDriveLibrary." + selectedServer))
                     ? Pref("toolDriveLibrary." + selectedServer) : "",
-                pins = PinSnapshot(), preview, videoLibraries = videoSections,
+                listening = ListeningSnapshot(false), pins = PinSnapshot(), preview, videoLibraries = videoSections,
                 videoServer, waitingForVideo, videoConnectionError = phase == "error",
                 videoPreviews = new { movie = ReadLaunchVideo("movie", videoServer), show = ReadLaunchVideo("show", videoServer) },
                 servers =
@@ -259,6 +259,7 @@ namespace MusicRoom
                     if (!CredentialStorageUnavailable(error)) throw;
                     sessionOnly = true;
                 }
+                loginScope = null;
                 account = secret;
                 plexLinkCode = "";
                 await LoadServers(token);
@@ -381,6 +382,7 @@ namespace MusicRoom
                 token);
             token.ThrowIfCancellationRequested();
             videoSections = list.Where(s => s.type != "artist").ToList();
+            FlushVideoProgress(server.Id);
             list = list.Where(s => s.type == "artist").ToList();
             sections = list;
             var toolDriveKey = "toolDriveLibrary." + server.Id;
@@ -748,11 +750,7 @@ namespace MusicRoom
                 Encoding.ASCII.GetString(bytes, 8, 4) == "WEBP" ? "image/webp" : null;
         }
 
-        static readonly Dictionary<string, string> Mime = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
-            {".mp3","audio/mpeg"}, {".flac","audio/flac"}, {".wav","audio/wav"}, {".wave","audio/wav"},
-            {".aac","audio/aac"}, {".m4a","audio/mp4"}, {".mp4","audio/mp4"}, {".alac","audio/alac"},
-            {".aif","audio/aiff"}, {".aiff","audio/aiff"}, {".caf","audio/x-caf"}
-        };
+        static readonly Dictionary<string, string> Mime = NativeAudioCodec.AudioTypes();
 
         async Task Album(Dictionary<string, object> request, long id, CancellationToken token, bool enqueue = false, bool preview = false)
         {
@@ -866,8 +864,11 @@ namespace MusicRoom
                 tracks = QueueEntries(albumTracks, albumID, true) });
         }
 
-        List<object> QueueEntries(List<MediaTrack> tracks, string collection, bool replace)
+        List<object> QueueEntries(List<MediaTrack> tracks, string collection, bool replace, LibraryItem source = null)
         {
+            if (source == null) items.TryGetValue(collection, out source);
+            bool offline = tracks.Count > 0 && tracks[0].localPath != null;
+            string scope = ListeningScope(offline);
             var entries = new List<object>();
             lock (handles)
             {
@@ -877,7 +878,12 @@ namespace MusicRoom
                 foreach (var track in tracks)
                 {
                     string handle = Guid.NewGuid().ToString("N");
-                    handles.Add(handle, track.CopyForQueue());
+                    var queued = track.CopyForQueue();
+                    queued.collection = collection;
+                    queued.collectionKind = offline ? "offline" : source == null ? "" : source.Kind;
+                    queued.collectionTitle = source == null ? track.album : source.Title;
+                    queued.listeningScope = scope;
+                    handles.Add(handle, queued);
                     entries.Add(new { track.title, track.durationSeconds, track.artist, track.album, collection,
                         format = new { track.codec, track.container, track.sampleRate, track.bitDepth, track.bitrate, track.channels },
                         artwork = RegisterArtwork(track.artwork), url = "https://media.musicroom.invalid/" + handle });
@@ -1061,7 +1067,9 @@ namespace MusicRoom
             if (action == "offlineList" || action == "offlineCancel" || action == "offlinePlay" ||
                 action == "offlineRemove" || action == "offlineRetry" || action == "offlineDismiss" || action == "offlineDownloadMusic" || action == "offlineDownloadVideo")
             { await HandleOffline(action, body); return; }
-            if (action == "beginTrack" || action == "seekTrack")
+            if (action == "listeningProgress" || action == "listeningEnded") { RememberListening(body); return; }
+            if (action == "forgetListening") { ForgetListening(Str(body, "item"), Str(body, "source") == "offline"); return; }
+            if (action == "beginTrack" || action == "seekTrack" || action == "forceDecode")
             {
                 PlaybackPosition(action, Str(body, "handle"));
                 return;
@@ -1115,9 +1123,13 @@ namespace MusicRoom
             { await VideoAction(body, action, id); return; }
             if (action == "lyrics") { await LoadLyrics(Str(body, "handle"), id); return; }
             if (action == "albumPreview") { await PreviewAlbum(body, id); return; }
-            if (action == "enqueue")
+            if (action == "enqueue" || action == "resumeListening")
             {
-                try { await Album(body, id, shutdown.Token, true); }
+                try
+                {
+                    if (action == "resumeListening") await ResumeListening(body, id);
+                    else await Album(body, id, shutdown.Token, true);
+                }
                 catch (Exception error)
                 {
                     Send("musicEnqueueError", new { id, message = error is InvalidDataException ? error.Message :
@@ -1171,6 +1183,7 @@ namespace MusicRoom
                 {
                     ClearMusic();
                     if (File.Exists(TokenFile)) File.Delete(TokenFile);
+                    loginScope = null;
                     account = selectedServer = selectedSection = plexMessage = phase = "";
                     sessionOnly = false;
                     plexPrefs.Remove("lastMusicLibrary");
