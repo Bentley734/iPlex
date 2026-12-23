@@ -265,32 +265,6 @@ body[data-tracklist-side="right"]:not(.mac-tracklist-closing) #mac-visualizer { 
 .mac-eq-layer { gap: 9px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .mac-eq-layer span, #mac-eq-status { color: var(--muted); font-size: 11px; }
 #mac-eq-status { margin-top: 8px; }
-#resume-show-card {
-  display: inline-flex;
-  align-items: stretch;
-  max-width: 100%;
-  margin: 0 0 14px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--lg-pane, var(--panel));
-}
-#resume-show-card[hidden] { display: none; }
-#resume-show-card button { background: transparent; border: 0; }
-#resume-show {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  padding: 12px 16px;
-  min-width: 0;
-  text-align: left;
-  color: var(--text);
-}
-#resume-show-detail { color: var(--muted); overflow-wrap: anywhere; }
-#clear-resume-show { flex: 0 0 44px; font-size: 20px; color: var(--muted); }
-#resume-show-card button:hover { background: var(--raised); color: var(--text); }
-#resume-show-card button:focus-visible { outline-offset: -3px; }
-
 .archive-comparison { margin-bottom: 12px; }
 .discovery-content { display: grid; align-content: start; gap: 12px; }
 .discovery-content[hidden] { display: none; }
@@ -2438,7 +2412,12 @@ body[data-tracklist-side="right"]:not(.mac-tracklist-closing) #mac-visualizer { 
 <div class="catalog-stats" aria-label="Catalog summary"><div class="stat"><strong id="total-shows" class="mono">—</strong><span>on-drive shows</span></div><div class="stat"><strong id="total-sources" class="mono">—</strong><span>on-drive recordings</span></div><div class="stat"><strong id="rated-sources" class="mono">—</strong><span>rated on-drive sources</span></div><div class="stat"><strong id="year-span" class="mono">—</strong><span>years in the index</span></div></div>
 <details class="listening-history" id="listening-history"><summary>Recently Listened</summary>
 <div class="listening-history-list" id="listening-history-list"></div></details>
-<section class="updates" aria-label="Updates"><div class="update-card" id="catalog-card"><span class="update-icon" aria-hidden="true">↻</span><div class="update-info"><span class="update-label">Catalog updates</span><span class="update-status" id="catalog-status" role="status">Ready to check</span></div><button id="catalog-update">Check now</button></div><div class="update-card" id="app-card"><span class="update-icon" aria-hidden="true">↓</span><div class="update-info"><span class="update-label">App updates</span><span class="update-status" id="app-status" role="status">Ready to check</span></div><button id="app-update">Check now</button></div></section><div id="resume-show-card" hidden><button id="resume-show" type="button"><strong>Resume a Show</strong><span id="resume-show-detail"></span></button><button id="clear-resume-show" type="button" aria-label="Clear saved playback position" title="Clear saved playback position">×</button></div><button id="on-this-day-card" type="button" hidden><span class="anniversary-heading"><strong>On This Day</strong><span id="on-this-day-date"></span></span><span id="on-this-day-venue"></span><span id="on-this-day-location"></span><span class="anniversary-arrow" aria-hidden="true">›</span></button><div class="workspace"><div><button id="mobile-filter-toggle" class="mobile-filter-toggle" aria-expanded="false" aria-controls="filters">Filter the archive</button><aside class="filters" id="filters" aria-label="Filter shows"><div class="filter-heading"><h2>Filters</h2><button id="reset-filters" class="text-btn">Reset</button></div><div class="filter-grid">
+<section class="updates" aria-label="Updates"><div class="update-card" id="catalog-card"><span class="update-icon" aria-hidden="true">↻</span><div class="update-info"><span class="update-label">Catalog updates</span><span class="update-status" id="catalog-status" role="status">Ready to check</span></div><button id="catalog-update">Check now</button></div><div class="update-card" id="app-card"><span class="update-icon" aria-hidden="true">↓</span><div class="update-info"><span class="update-label">App updates</span><span class="update-status" id="app-status" role="status">Ready to check</span></div><button id="app-update">Check now</button></div></section>
+<section id="archive-continue" aria-labelledby="archive-continue-title" hidden>
+  <h2 id="archive-continue-title">Continue Listening</h2>
+  <div id="archive-continue-list"></div>
+</section>
+<button id="on-this-day-card" type="button" hidden><span class="anniversary-heading"><strong>On This Day</strong><span id="on-this-day-date"></span></span><span id="on-this-day-venue"></span><span id="on-this-day-location"></span><span class="anniversary-arrow" aria-hidden="true">›</span></button><div class="workspace"><div><button id="mobile-filter-toggle" class="mobile-filter-toggle" aria-expanded="false" aria-controls="filters">Filter the archive</button><aside class="filters" id="filters" aria-label="Filter shows"><div class="filter-heading"><h2>Filters</h2><button id="reset-filters" class="text-btn">Reset</button></div><div class="filter-grid">
 <div class="field"><label for="minimum-rating">Minimum sound rating</label><div class="rating-input-wrap"><input id="minimum-rating" type="number" min="0" max="10" step="0.5" value="0"><span>/ 10</span></div><div class="rating-chips" aria-label="Quick minimum ratings"><button type="button" data-min="0" class="active">Any</button><button type="button" data-min="7">7+</button><button type="button" data-min="8">8+</button><button type="button" data-min="9">9+</button></div></div>
 <div class="field"><label for="rating-mode">Rating availability</label><select id="rating-mode"><option value="any">Rated &amp; unrated</option><option value="rated">Rated only</option><option value="unrated">Unrated only</option></select></div>
 <div class="field"><span class="field-label">Show years</span><div class="year-row"><div><label class="visually-hidden" for="year-from">From year</label><select id="year-from"></select></div><div><label class="visually-hidden" for="year-to">Through year</label><select id="year-to"></select></div></div></div>
@@ -2636,8 +2615,6 @@ body[data-tracklist-side="right"]:not(.mac-tracklist-closing) #mac-visualizer { 
     load: () => saved,
     homePreferences: preferences.homeScreen,
     saveHomePreferences(value) { remember({homeScreen: value}); },
-    resumeShow: preferences.resumeShow,
-    saveResumeShow(point) { remember({resumeShow: point}); },
     save(value) {
       const ids = JSON.parse(value);
       if (!Array.isArray(ids)) return;
@@ -3543,12 +3520,14 @@ window.windowsPlayback = (() => {
   let wantsPlay = false, revision = 0;
   let retryTimer = 0, retries = 0, resumeAt = 0, healthySince = 0;
   let decoded = null, scheduled = null, decoding = null, decodeGeneration = 0, pausedOffset = 0;
-  let opening = false;
+  let opening = false, nativeRetry = null, tone = {};
   let completedTracks = 0;
   const magik = [[315,-0.75],[400,-2.6],[500,-4.75],[630,-7.65],[800,-4.75],[1000,-2.6],[1250,-0.75],[10000,0.15]];
-  function publish() {
+  let recording = null;
+  function publish(checkpoint = false) {
     const track = tracks[index] || {};
     window.macPlayerState?.({
+      recording, origin, resumeId: track.resumeId, checkpoint,
       visible: state !== 'closed', status: state, message: error, error,
       tracks: tracks.map(({title, durationSeconds}) => ({title, durationSeconds})),
       trackIndex: index, trackCount: tracks.length, completedTracks, context: collection, title: track.title || collection,
@@ -3580,6 +3559,7 @@ window.windowsPlayback = (() => {
         audio.volume = 1;
         let last = source;
         for (const node of [...filters, limiter, analyser, output, context.destination]) { last.connect(node); last = node; }
+        eq(tone);
       } catch {
         window.macEqualizerState?.({available:false}); return;
       }
@@ -3588,6 +3568,7 @@ window.windowsPlayback = (() => {
     window.macEqualizerState?.({available:Boolean(analyser)});
   }
   function eq(values = {}) {
+    tone = values;
     if (!filters) return;
     const gain = key => Math.max(-10,Math.min(10,Number(values[key]) || 0));
     const gains = [gain('bass'), gain('mid'), gain('treble'), ...magik.map(([,db]) => values.magik ? db : 0)];
@@ -3729,9 +3710,43 @@ window.windowsPlayback = (() => {
       navigator.mediaSession.metadata = new MediaMetadata({title:tracks[index].title,artist:'TOOL',album:collection});
     }
   }
-  function retryOrFail() {
-    if (!wantsPlay || !tracks[index] || retryTimer) return;
-    if (retries >= 2 || audio.error?.code === MediaError.MEDIA_ERR_DECODE) {
+  // WebView may reject a particular codec even when its container is normally playable.
+  // Wait for native acknowledgement before opening the same handle as seekable PCM.
+  window.audioDecodeReady = answer => {
+    if (!nativeRetry || nativeRetry.handle !== answer?.handle) return;
+    const {track, seconds} = nativeRetry;
+    nativeRetry = null;
+    clearTimeout(startupTimer);
+    if (track !== tracks[index]) return;
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
+    openStream(track, wantsPlay, seconds);
+  };
+  function retryOrFail(unsupported = false) {
+    const track = tracks[index];
+    if (!wantsPlay || !track || nativeRetry) return;
+    const rejected = unsupported || audio.error?.code === 3 || audio.error?.code === 4;
+    if (rejected && !track.nativeRetry && expectedURL && window.chrome?.webview) {
+      const handle = new URL(expectedURL).pathname.slice(1);
+      if (/^[a-f0-9]{32}$/.test(handle)) {
+        const seconds = audio.currentTime || resumeAt || 0;
+        cancelRetry();
+        attempt++;
+        track.nativeRetry = true;
+        nativeRetry = {track, handle, seconds};
+        state = 'loading'; error = 'Preparing audio…'; publish();
+        startupTimer = setTimeout(() => {
+          if (nativeRetry?.track !== track) return;
+          nativeRetry = null;
+          fail('Could not prepare this audio track.');
+        }, 8000);
+        window.chrome.webview.postMessage({channel:'player', body:{action:'forceDecode', handle}});
+        return;
+      }
+    }
+    if (retryTimer) return;
+    if (retries >= 2 || rejected) {
       fail('Audio unavailable or unsupported on this device.');
       return;
     }
@@ -3749,13 +3764,15 @@ window.windowsPlayback = (() => {
     }, retries * 1000);
   }
   function reset(label, type) {
+    if (recording) publish(true);
+    recording = nativeRetry = null;
     cancelRetry();
     clearDecoded();
     revision++; wantsPlay = false; attempt++; expectedURL = ''; audio.pause();
     audio.removeAttribute('src'); audio.load();
     tracks = []; completedTracks = 0; index = 0; collection = label || ''; origin = type || ''; error = '';
     state = type ? 'loading' : 'closed';
-    eq(); window.macEqualizerState?.({reset:true}); publish();
+    publish();
     if ('mediaSession' in navigator) navigator.mediaSession.metadata = null;
     return revision;
   }
@@ -3768,24 +3785,25 @@ window.windowsPlayback = (() => {
     if (state === "finished") completedTracks = 0;
     prepareAudio();
     wantsPlay = true;
-    if (opening) return;
+    if (opening || nativeRetry) return;
     if (decoded) {
       if (!decoded.node) startDecoded(decoded.buffer, state === 'finished' ? 0 : pausedOffset);
       return;
     }
     const serial = ++attempt;
     clearTimeout(startupTimer);
-    if (origin === 'plex') startupTimer = setTimeout(() => {
+    if (origin === 'plex' && !tracks[index].nativeRetry) startupTimer = setTimeout(() => {
       if (serial === attempt && state !== 'playing' && wantsPlay) retryOrFail();
     }, 4000);
     audio.play().catch(e => {
       if (serial !== attempt || e.name === 'AbortError') return;
       if (e.name === 'NotAllowedError') { wantsPlay = false; state = 'paused'; error = 'Press Play to start audio.'; publish(); }
-      else retryOrFail();
+      else retryOrFail(e.name === 'NotSupportedError');
     });
   }
   function select(i, autoplay, startAt = 0) {
     if (!Number.isInteger(i) || !tracks[i]) return;
+    nativeRetry = null;
     cancelRetry();
     clearDecoded();
     audio.pause();
@@ -3822,14 +3840,20 @@ window.windowsPlayback = (() => {
   function queue(payload, start=0, expectedRevision, position) {
     if (expectedRevision !== undefined && expectedRevision !== revision) return;
     if (!Array.isArray(payload?.tracks) || !payload.tracks.length) { fail('No playable tracks were found.'); return; }
-    tracks = payload.tracks; collection = payload.context || collection; origin = payload.origin || origin;
     if (position) {
-      const {trackIndex,trackTitle,seconds}=position;
-      if (!Number.isSafeInteger(trackIndex) || tracks[trackIndex]?.title !== trackTitle ||
+      const {trackIndex,trackTitle,seconds,resumeId}=position;
+      const track = payload.tracks[trackIndex];
+      if (!Number.isSafeInteger(trackIndex) || !track || track.title !== trackTitle ||
+          (resumeId && track.resumeId !== resumeId) ||
           !Number.isFinite(seconds) || seconds < 0 || seconds > 86400) {
         fail('The saved track has changed. Open the recording to choose a track.');
         return;
       }
+    }
+    tracks = payload.tracks; collection = payload.context || collection; origin = payload.origin || origin;
+    recording = payload.recording;
+    if (position) {
+      const {trackIndex, seconds} = position;
       completedTracks = Math.min(trackIndex, Math.max(0, Number.isSafeInteger(position.completedTracks) ? position.completedTracks : 0));
       select(trackIndex,true,seconds);
     } else select(Math.min(Math.max(0,Number(start)||0),tracks.length-1),true);
@@ -3902,7 +3926,7 @@ window.windowsPlayback = (() => {
     if (!current() || !wantsPlay) return;
     state = 'buffering';
     publish();
-    if (origin === 'plex') {
+    if (origin === 'plex' && !tracks[index].nativeRetry) {
       clearTimeout(startupTimer);
       startupTimer = setTimeout(() => {
         if (current() && state === 'buffering') retryOrFail();
@@ -3922,7 +3946,12 @@ window.windowsPlayback = (() => {
       try { navigator.mediaSession.setActionHandler(key,handler); } catch { /* Optional media command. */ }
     }
   }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && recording) publish(true);
+  });
   function release() {
+    if (recording) publish(true);
+    recording = nativeRetry = null;
     clearDecoded(); clearInterval(decodedUpdates);
     cancelRetry(); clearInterval(meter); meter=0; wantsPlay=false; attempt++; audio.pause();
     audio.removeAttribute('src'); audio.load();
@@ -3949,7 +3978,7 @@ window.windowsMedia = (() => {
       post(channel, {...p, request});
       return;
     }
-    if (channel === 'player' && !['load','playLibrary'].includes(p.action)) {
+    if (channel === 'player' && !['load','playLibrary','resumeAlbum'].includes(p.action)) {
       player.action(p);
       if (p.action === 'close') { ++request; post('player',{action:'release'}); }
       return;
@@ -3970,7 +3999,6 @@ window.windowsMedia = (() => {
     if (answer && pendingAlbum?.request === answer.request) {
       pendingAlbum = null;
       if (!answer.error) {
-        window.startArchiveAlbumPlayback?.();
         revision = player.reset(answer.context, 'album');
         player.queue(answer, answer.startIndex, revision, null);
       }
@@ -4192,88 +4220,11 @@ window.windowsMediaNotice = message => {
   const plexLibrary = byID('plex-library');
   const plexSearch = byID('plex-search');
   const plexMatches = byID('plex-matches');
-  const resumeCard = byID('resume-show-card');
-  const resumeButton = byID('resume-show');
-  let activeRecording = null;
-  let resumePoint = window.toolMac.resumeShow;
-  let lastResumeUpdate = 0;
-  let hasPlayedRecording = false;
-
-  function recordingRequest(channel, request) {
-    if ((channel === 'player' && request.action === 'load') ||
-        (channel === 'plex' && request.action === 'play')) {
-      if (!Number.isSafeInteger(request.showId) || !Number.isSafeInteger(request.sourceId)) return null;
-      return {channel, request: {action: request.action, showId: request.showId, sourceId: request.sourceId},
-        title: typeof request.venue === 'string' ? request.venue : ''};
-    }
-    if (channel === 'player' && request.action === 'playLibrary' &&
-        ['string', 'number'].includes(typeof request.itemId)) {
-      return {channel, request: {action: request.action, itemId: request.itemId}, title: ''};
-    }
-    return null;
-  }
-
-  function storeResumePoint(point) {
-    resumePoint = point;
-    window.toolMac.saveResumeShow?.(point);
-  }
-
-  function saveResumePoint(state, now = Date.now()) {
-    if (!activeRecording || !hasPlayedRecording || !['playing', 'paused'].includes(state.status)) return;
-    const index = state.trackIndex;
-    const track = state.tracks?.[index];
-    const seconds = state.elapsed;
-    if (!Number.isSafeInteger(index) || !track?.title || !Number.isFinite(seconds) || seconds < 0) return;
-    const {channel, request, title} = activeRecording;
-    const sameRecording = resumePoint?.channel === channel &&
-      JSON.stringify(resumePoint.request) === JSON.stringify(request);
-    const changedTrack = !sameRecording || index !== resumePoint.trackIndex || track.title !== resumePoint.trackTitle;
-    if (state.status === 'playing' && !changedTrack && now - lastResumeUpdate < 5000) return;
-    if (index === 0 && seconds < 1 && !sameRecording) return;
-    if (!changedTrack && seconds === resumePoint?.seconds) return;
-    lastResumeUpdate = now;
-    storeResumePoint({channel, request, title: title || state.context || track.title,
-      trackIndex: index, trackTitle: track.title, seconds, completedTracks: state.completedTracks ?? 0});
-  }
-
-  function displayResumePoint() {
-    const source = resumePoint && recordingRequest(resumePoint.channel, resumePoint.request || {});
-    resumeCard.hidden = !source || !player.hidden;
-    if (source) byID('resume-show-detail').textContent =
-      [resumePoint.title, resumePoint.trackTitle, formatTime(resumePoint.seconds)].filter(Boolean).join(' · ');
-  }
-
-  resumeButton.addEventListener('click', () => {
-    const point = resumePoint;
-    if (!point || !recordingRequest(point.channel, point.request || {})) return;
-    bridge(point.channel, {...point.request, venue: point.title, position: {
-      trackIndex: point.trackIndex, trackTitle: point.trackTitle, seconds: point.seconds, completedTracks: point.completedTracks
-    }});
-  });
-  byID('clear-resume-show').addEventListener('click', () => {
-    storeResumePoint(null);
-    displayResumePoint();
-    byID('search').focus({preventScroll: true});
-  });
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) saveResumePoint(playerState, Infinity);
-  });
-  displayResumePoint();
+  const listening = window.mountArchiveListening(bridge, formatTime);
 
   function bridge(name, payload) {
     const handler = window.toolMac && window.toolMac[name];
     if (typeof handler !== 'function') return false;
-    const recording = recordingRequest(name, payload);
-    if (recording || (name === 'plex' && payload.action === 'playMatch')) {
-      saveResumePoint(playerState, Infinity);
-      activeRecording = recording;
-      hasPlayedRecording = false;
-      lastResumeUpdate = 0;
-    } else if (name === 'player' && payload.action === 'close') {
-      saveResumePoint(playerState, Infinity);
-      activeRecording = null;
-      hasPlayedRecording = false;
-    }
     handler(payload);
     return true;
   }
@@ -4334,11 +4285,6 @@ window.windowsMediaNotice = message => {
     version: source.version, trackNumber
   });
   window.playArchiveAlbum = payload => bridge('player', payload);
-  window.startArchiveAlbumPlayback = () => {
-    saveResumePoint(playerState, Infinity);
-    activeRecording = null;
-    hasPlayedRecording = false;
-  };
 
   function renderSourceActions() {
     const cards = [...document.querySelectorAll('.source-card[data-source-id]')];
@@ -4618,22 +4564,12 @@ window.windowsMediaNotice = message => {
     const wasFinished = playerState.status === 'finished';
     playerState = {...playerState, ...state};
     if (Array.isArray(state.tracks)) playerState.tracks = state.tracks;
-    if (playerState.status === 'playing') hasPlayedRecording = true;
-    if (playerState.status === 'finished' && activeRecording) {
-      const count = playerState.trackCount || playerState.tracks?.length;
-      if (!wasFinished && count > 0 && playerState.completedTracks === count) {
-        const request = activeRecording.request;
-        const showID = request.showId ?? libraryState.items.find(item => String(item.id) === String(request.itemId))?.showId;
-        if (showID != null) window.markArchiveShowListened?.(showID);
-      }
-      if (resumePoint?.channel === activeRecording.channel &&
-          JSON.stringify(resumePoint.request) === JSON.stringify(activeRecording.request)) storeResumePoint(null);
-      hasPlayedRecording = false;
-    } else {
-      saveResumePoint(playerState);
+    if (!wasFinished && playerState.status === 'finished' && playerState.recording?.showId &&
+        playerState.completedTracks === playerState.trackCount) {
+      window.markArchiveShowListened?.(playerState.recording.showId);
     }
+    listening.update(playerState);
     renderPlayer();
-    displayResumePoint();
   };
 
   function libraryItemTitle(item) {
@@ -4876,6 +4812,7 @@ window.windowsMediaNotice = message => {
 
   window.macPlexState = state => {
     if (!state || typeof state !== 'object') return;
+    listening.setPlexScope(state.resumeScope);
     plexState = {...state, libraries: Array.isArray(state.libraries) ? state.libraries : []};
     renderPlex();
   };
@@ -5785,7 +5722,7 @@ window.windowsMediaNotice = message => {
 
   window.archiveAlbumResult = answer => {
     if (!album || answer.session !== album.session || !browse.open) return;
-    if (answer.started) { window.startArchiveAlbumPlayback(); browse.close(); return; }
+    if (answer.started) { browse.close(); return; }
     Object.assign(album, answer, {preparing: false});
     renderAlbum();
   };

@@ -1,0 +1,75 @@
+/* In-page and fullscreen controls share one overlay. */
+#video-dialog[open]:not([data-display]) { display:flex; flex-direction:column; max-height:calc(100vh - 32px); }
+#video-dialog[open]:not([data-display]) > :not(#video-stage) { flex:none; }
+#video-stage {
+  position:relative; container-type:inline-size; background:#000; border-radius:10px; overflow:hidden;
+  flex:1 1 auto; height:min(55vw,64vh); min-height:min(170px,40vh);
+}
+#video-stage:has(> #video-player[hidden]) { display:none; }
+#video-stage #video-player { height:100%; object-fit:contain; }
+@media (max-height:560px) { #video-dialog #video-playing-summary { display:none; } }
+html:has(#video-dialog[data-display]) { overflow:hidden; }
+#video-dialog[data-display] > #video-stage { display:block; width:100%; height:100%; border-radius:0; }
+#video-dialog[data-display="floating"] #video-controls, #video-player[hidden] + #video-controls { display:none; }
+#video-dialog header { flex-wrap:wrap; }
+#video-dialog[data-display="floating"] #video-player { cursor:grab; }
+#video-dialog[data-display="floating"] #video-player:active { cursor:grabbing; }
+#video-dialog[data-display="floating"] #video-restore { top:10px; right:10px; font-size:13px; padding:8px 12px; }
+#video-dialog header > div { min-width:min(165px,100%); }
+#video-stage.video-idle { cursor:none; }
+#video-controls {
+  position:absolute; inset:auto 0 0; color:#fff; padding:48px clamp(14px,3cqw,44px) 15px;
+  background:linear-gradient(transparent,rgb(4 7 13 / .68) 45%,rgb(3 5 9 / .92));
+  opacity:1; transition:opacity .15s ease; user-select:none; font-variant-numeric:tabular-nums;
+  font-size:clamp(12px,1.6cqw,15px);
+}
+#video-stage.video-idle #video-controls { opacity:0; pointer-events:none; }
+.video-timeline, .video-actions, .video-volume, .video-transport, .video-options {
+  display:flex; align-items:center; gap:clamp(4px,1.3cqw,16px);
+}
+.video-timeline { gap:12px; }
+.video-timeline time { min-width:5ch; }
+#video-remaining { text-align:right; }
+.video-actions { display:grid; grid-template-columns:1fr auto 1fr; margin-top:5px; }
+.video-actions > div { min-width:0; }
+.video-options { justify-content:end; gap:4px; }
+#video-dialog #video-controls :is(button,select) {
+  display:grid; place-items:center; border:0; border-radius:50%; color:#fff; cursor:pointer;
+  background:transparent; padding:0; height:clamp(34px,5cqw,46px); aspect-ratio:1;
+}
+#video-dialog #video-controls select {
+  display:block; aspect-ratio:auto; border-radius:8px; padding-inline:5px; appearance:none;
+  font-weight:600; max-width:70px; text-overflow:ellipsis; text-align:center;
+}
+#video-controls option { background:#15181d; }
+#video-dialog #video-controls :is(button,select):hover { background:#ffffff24; }
+#video-dialog #video-controls #video-toggle {
+  color:#10151e; background:#fff; height:clamp(40px,6cqw,54px); box-shadow:0 2px 12px #0004;
+}
+#video-dialog #video-controls #video-toggle:hover { background:#71ceff; }
+#video-controls :focus-visible { outline:2px solid #fff; outline-offset:2px; }
+#video-controls svg { width:57%; height:auto; }
+#video-controls input[type=range] {
+  min-width:0; appearance:none; margin:0; padding:0; border:0; height:22px; cursor:pointer;
+  background:linear-gradient(to right,#71ceff var(--filled,0%),#ffffff55 var(--filled,0%)) center/100% 4px no-repeat;
+}
+#video-controls input[type=range]::-webkit-slider-thumb {
+  appearance:none; width:12px; height:12px; border-radius:50%; background:#fff; box-shadow:0 1px 6px #0006;
+}
+#video-scrub { flex:1; }
+#video-level { width:min(11cqw,115px); }
+@container (max-width:660px) {
+  #video-level { display:none; }
+  .video-actions { gap:4px; }
+  .video-transport, .video-options { gap:1px; }
+}
+@container (max-width:520px) {
+  .video-actions { grid-template-columns:auto auto 1fr; }
+}
+@container (max-width:440px) {
+  #video-dialog #video-controls #video-speed { display:none; }
+  #video-dialog #video-controls #video-pip { display:none; }
+  #video-controls { padding-inline:6px; padding-bottom:6px; }
+  .video-actions { display:flex; justify-content:space-between; }
+}
+@media (prefers-reduced-motion:reduce) { #video-controls { transition:none; } }

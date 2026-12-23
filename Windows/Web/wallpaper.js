@@ -5,7 +5,18 @@
   const choice = document.getElementById('glass-wallpaper-choice');
   const tint = document.getElementById('glass-tint');
   const picker = document.getElementById('glass-wallpaper-file');
-  const preview = document.getElementById('glass-wallpaper-preview');
+  const chooseButton = document.getElementById('choose-glass-wallpaper');
+  const gallery = document.getElementById('wallpaper-gallery');
+  const adjust = document.getElementById('wallpaper-adjust');
+  const dim = document.getElementById('wallpaper-dim');
+  const dimValue = document.getElementById('wallpaper-dim-value');
+  const dimKey = 'musicroom-wallpaper-dim';
+  let userDim = null;
+  try {
+    const saved = localStorage.getItem(dimKey);
+    if (saved !== null && Number.isFinite(Number(saved))) userDim = Number(saved);
+  } catch {}
+  chooseButton.onclick = () => picker.click();
   const remove = document.getElementById('remove-glass-wallpaper');
   const status = document.getElementById('glass-wallpaper-status');
   const maximumBytes = 25 * 1024 * 1024;
@@ -126,7 +137,35 @@
   try { savedTint = localStorage.getItem('musicroom-liquid-glass-tint') || savedTint; } catch {}
   chooseTint(savedTint);
 
+  // Keep the previews and the keyboard-friendly selector in sync, including saved images.
+  const swatches = Array.from(choice.options, option => {
+    const tile = document.createElement('button');
+    tile.type = 'button';
+    tile.dataset.wallpaper = option.value;
+    tile.title = option.text;
+    tile.setAttribute('aria-label', option.text);
+    const sample = document.createElement('span');
+    if (presets.has(option.value)) sample.style.backgroundImage = 'url("GlassBackgrounds/' + option.value + '.jpg")';
+    tile.append(sample);
+    tile.onclick = () => { status.textContent = ''; choose(option.value); };
+    gallery.append(tile);
+    return tile;
+  });
+
+  function applyDim() {
+    dim.value = userDim ?? (presets.has(selected) ? 25 : 40);
+    dimValue.textContent = dim.value + '%';
+    root.style.setProperty('--wallpaper-scrim', 'rgb(0 0 0 / ' + Number(dim.value) / 100 + ')');
+  }
+  dim.oninput = () => {
+    userDim = Number(dim.value);
+    try { localStorage.setItem(dimKey, dim.value); } catch {}
+    applyDim();
+  };
+
   function setWorking(working) {
+    chooseButton.disabled = working;
+    gallery.inert = working;
     choice.disabled = working;
     picker.disabled = working;
     remove.disabled = working;
@@ -146,13 +185,20 @@
     renderGradient();
     root.toggleAttribute('data-custom-wallpaper', Boolean(source));
     root.toggleAttribute('data-preset-wallpaper', preset);
-    preview.hidden = !source;
+    adjust.hidden = !source;
+    applyDim();
+    for (const tile of swatches) {
+      const value = tile.dataset.wallpaper;
+      tile.setAttribute('aria-pressed', String(value === choice.value));
+      if (value === 'custom') {
+        tile.hidden = !objectURL;
+        tile.firstChild.style.backgroundImage = objectURL ? 'url("' + objectURL + '")' : '';
+      }
+    }
     remove.hidden = !objectURL;
     if (source) {
-      preview.src = source;
       root.style.setProperty('--glass-wallpaper', 'url("' + source + '")');
     } else {
-      preview.removeAttribute('src');
       root.style.removeProperty('--glass-wallpaper');
     }
   }
@@ -224,7 +270,7 @@
       await withWallpaper('readwrite', store => store.put(blob, 'wallpaper'));
       choose('custom');
       display(blob);
-      status.textContent = 'Background updated.';
+      status.textContent = 'Wallpaper saved on this device.';
     } catch {
       status.textContent = 'Couldn’t load or save that background image.';
     } finally {

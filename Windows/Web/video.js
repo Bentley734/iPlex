@@ -52,7 +52,8 @@
   const nextCancel = get('video-next-cancel');
   const nextPlay = get('video-next-play');
   const tabs = new Map([['movie', get('movies')], ['show', get('television')]]);
-  const defaults = {movie:'Movies', show:'TV Shows', toolDrive:'Tool Drive', music:'Music', downloads:'Downloads'};
+  const defaults = {movie:'Movies', show:'TV Shows', istream:'iStream', toolDrive:'Tool Drive', music:'Music', downloads:'Downloads'};
+  const streamPanel = get('istream-panel');
   const toolDrivePanel = get('tool-drive-panel');
   let archiveEntry = 0;
   let archiveMotion = null;
@@ -60,7 +61,7 @@
     get('tool-drive-loading').hidden = ready;
   };
   const downloadsPanel = get('downloads-panel');
-  const sectionButtons = new Map([...tabs, ['toolDrive', get('tool-drive')], ['music', get('music')],
+  const sectionButtons = new Map([...tabs, ['istream', get('istream')], ['toolDrive', get('tool-drive')], ['music', get('music')],
     ['downloads', get('downloads')]]);
   const titles = {...defaults};
   for (const [section, button] of sectionButtons) {
@@ -98,10 +99,11 @@
     const saved = JSON.parse(localStorage.getItem(sectionPreference));
     if (Array.isArray(saved)) visibleSections = visibleSections.filter(section => saved.includes(section));
     const last = localStorage.getItem(lastSectionPreference);
-    if (last === 'toolDrive' || last === 'downloads' || visibleSections.includes(last)) preferredKind = last;
+    if (last === 'istream' || last === 'toolDrive' || last === 'downloads' || visibleSections.includes(last)) preferredKind = last;
   } catch {}
   const validSource = /^https:\/\/media\.musicroom\.invalid\/video\/[a-f0-9]{32}$/;
   let state, kind = '', library = '', libraryReady = false, pending = 0, parent = [], next = null, busy = false, timer;
+  let streamOpen = false;
   let archiveOpen = false;
   let downloadsOpen = false;
   let source, hls, candidates = [], usingFallback = false, resumeAt = 0, listOffset = 0, failed = false;
@@ -113,7 +115,10 @@
 
   let showBeforeEpisode, tvListing, currentDetailMetadata;
   let watchRecords = new Map(), watchSequence = 0, activeItem, activeScope, lastReport = 0;
-  let lastSaved = 0, awaitingSeek = false, nativeActive = false;
+  let lastSaved = 0, awaitingSeek = false, nativeActive = false, nativeFloating = false;
+  // A floating VLC player can outlive the listing that started it. Use a
+  // separate id range so browsing cannot cancel or misroute its callbacks.
+  let playbackID = 0;
   let selectedVersion = -1, activeVersion = null, nextEpisode = null, nextTimer = null;
   let pageSize = '60';
   const matchDialog = get('video-match');
@@ -183,14 +188,33 @@
     matchStatus.textContent = reply.error || (reply.choices?.length ? '' : 'No matches found. Try another title or clear the year.');
   };
 
-  let ended = false;
+  let ended = false, markedDuringPlayback = false, startingOver = false;
+  const plexProgress = new Map();
 
   function watchContext() { return {kind, library, server:state?.serverId}; }
 
-  function refreshWatch() {
-    if (!library || !kind) return;
-    host({action:'videoWatchState', id:++watchSequence, ...watchContext()});
+  function resetWatch() {
+    ++watchSequence;
+    watchRecords.clear();
+    plexProgress.clear();
+    watchItems.replaceChildren();
+    watchShelf.hidden = true;
+    watchItems.scrollLeft = listingContent.scrollTop = 0;
   }
+
+  let lastWatchRefresh = 0;
+  function refreshWatch(localOnly = false) {
+    if (!libraryReady || !library || !kind) return;
+    if (!localOnly) lastWatchRefresh = Date.now();
+    host({action:'videoWatchState', id:++watchSequence, ...watchContext(), localOnly});
+  }
+  function refreshVisibleWatch() {
+    if (!document.hidden && !activeItem && !selectedDetail && !search.value.trim() &&
+        Date.now() - lastWatchRefresh >= 30000) refreshWatch();
+  }
+  window.addEventListener('focus', refreshVisibleWatch);
+  document.addEventListener('visibilitychange', refreshVisibleWatch);
+  setInterval(refreshVisibleWatch, 60000);
 
   function watchTime(seconds) {
     const total = Math.floor(seconds);
@@ -199,14 +223,34 @@
       ':' + String(total % 60).padStart(2, '0');
   }
 
+  function resumable(row) {
+    return row && !row.watched && Number.isFinite(row.seconds) && row.seconds >= 5 &&
+      row.seconds <= 2592000 && (!(row.duration > 0) || row.seconds < row.duration);
+  }
+
+  function rememberPlex(row) {
+    if (row?.type !== (kind === 'movie' ? 'movie' : 'episode')) return;
+    const previous = plexProgress.get(row.key);
+    if ((previous?.updatedAt || 0) > (row.updatedAt || 0)) return;
+    if (row.reconciled && (watchRecords.get(row.key)?.updatedAt || 0) <= row.updatedAt)
+      watchRecords.delete(row.key);
+    if (resumable(row) || previous || row.reconciled || watchRecords.has(row.key)) plexProgress.set(row.key, row);
+  }
+
   function watchFor(item) {
-    return watchRecords.get(item?.key) || item || {};
+    if (!item) return {};
+    const remote = plexProgress.get(item.key) || item;
+    const local = watchRecords.get(item.key);
+    if (!local || (remote.updatedAt || 0) > (local.updatedAt || 0)) return remote;
+    // Old SQLite rows only stored the title and offset. Fill in any newer
+    // presentation metadata without discarding a local rewind or watched flag.
+    return {...remote, ...local, series:local.series || remote.series, duration:local.duration || remote.duration,
+      thumb:local.thumb || remote.thumb, artwork:local.artwork || remote.artwork};
   }
 
   function renderWatch() {
-    watchShelf.hidden = Boolean(parent.length || search.value.trim());
     let foundNext = false;
-    for (const tile of tiles.children) {
+    for (const tile of tiles.querySelectorAll('.video-tile')) {
       const watch = watchFor(tile.videoItem);
       const watched = Boolean(watch.watched);
       tile.classList.toggle('watched-video', watched);
@@ -219,69 +263,118 @@
       }
       const progress = tile.querySelector('.episode-progress');
       if (progress) {
-        progress.hidden = watched || !(watch.seconds >= 5) || !(tile.videoItem.duration > 0);
-        progress.value = Math.min(1, (watch.seconds || 0) / (tile.videoItem.duration || 1));
+        progress.hidden = !resumable(watch) || !(watch.duration > 0);
+        if (!progress.hidden) progress.value = watch.seconds / watch.duration;
       }
     }
     updateMovieActions();
     watchToggle.textContent = watchFor(activeItem).watched ? 'Mark Unwatched' : 'Mark Watched';
-    const recent = [...watchRecords.values()].filter(row => !row.watched && row.seconds >= 5).slice(0,24);
-    watchShelf.hidden ||= recent.length === 0;
-    watchItems.replaceChildren(...recent.map(row => {
-      const tile = document.createElement('button');
+    const keys = new Set([...watchRecords.keys(), ...plexProgress.keys()]);
+    const recent = [...keys].map(key => watchFor({key}))
+      .filter(row => row.type === (kind === 'movie' ? 'movie' : 'episode') && resumable(row))
+      .sort((a,b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0,24);
+    watchShelf.hidden = Boolean(!libraryReady || parent.length || search.value.trim() || !recent.length);
+    if (watchShelf.hidden) {
+      if (!recent.length) watchItems.replaceChildren();
+      return;
+    }
+    const focused = watchItems.contains(document.activeElement) && document.activeElement;
+    watchItems.replaceChildren(...recent.map((row,index) => {
+      const tile = node('button');
       tile.type = 'button';
       tile.className = 'video-resume';
+      tile.dataset.item = row.key;
       if (/^\/art\/[a-f0-9]{32}$/.test(row.artwork)) {
-        const thumbnail = document.createElement('img');
+        const thumbnail = node('img');
         thumbnail.alt = '';
+        thumbnail.loading = 'lazy';
+        thumbnail.onerror = () => thumbnail.remove();
         thumbnail.src = row.artwork;
         tile.append(thumbnail);
       }
-      const title = document.createElement('strong');
-      title.textContent = row.title;
-      const resume = document.createElement('small');
-      resume.textContent = 'Resume at ' + watchTime(row.seconds);
-      tile.append(title, resume);
-      tile.onclick = () => row.type === 'episode' ? openDetails(row, tile) : open(row);
-      return tile;
+      const title = row.series || row.title;
+      const detail = [row.subtitle, row.series && row.title].filter(Boolean).join(' · ');
+      const resume = 'Resume at ' + watchTime(row.seconds);
+      tile.append(node('strong', title));
+      const subtitle = node('small', detail);
+      subtitle.className = 'video-resume-detail';
+      tile.append(subtitle);
+      if (row.duration > 0) {
+        const progress = node('progress');
+        progress.className = 'video-resume-progress';
+        progress.max = row.duration;
+        progress.value = row.seconds;
+        progress.setAttribute('aria-hidden', 'true');
+        tile.append(progress);
+      }
+      const time = node('small', resume);
+      time.className = 'video-resume-time';
+      tile.append(time);
+      tile.title = [title, detail, resume].filter(Boolean).join(' · ');
+      tile.setAttribute('aria-label', tile.title);
+      tile.onclick = () => open(row);
+      const card = node('div');
+      card.className = 'video-resume-card';
+      const forget = node('button');
+      forget.type = 'button';
+      forget.className = 'listen-forget';
+      forget.dataset.item = row.key;
+      forget.innerHTML = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+      forget.title = 'Remove from Continue Watching';
+      forget.setAttribute('aria-label', 'Remove ' + [title,detail].filter(Boolean).join(' · ') + ' from Continue Watching');
+      forget.onclick = () => {
+        const keyboard = document.activeElement === forget;
+        writeWatch(row, watchContext(), 0, false, true, 'dismiss');
+        if (keyboard) {
+          const neighbor = watchItems.children[index] || watchItems.lastElementChild;
+          if (!watchShelf.hidden && neighbor) neighbor.firstElementChild.focus();
+          else search.focus({preventScroll:true});
+        }
+      };
+      card.append(tile, forget);
+      return card;
     }));
+    if (focused) {
+      const match = [...watchItems.querySelectorAll('button')].find(button =>
+        button.dataset.item === focused.dataset.item && button.className === focused.className);
+      match?.focus({preventScroll:true});
+    }
   }
 
   window.plexVideoWatchState = reply => {
     if (!kind || reply.id !== watchSequence) return;
-    watchRecords = new Map((reply.records || []).map(row => [row.key, row]));
+    if (reply.records) watchRecords = new Map(reply.records.map(row => [row.key, row]));
+    for (const row of reply.plex || []) rememberPlex(row);
     renderWatch();
   };
 
-  function saveWatch(seconds, watched = false, refresh = false) {
-    if (!activeItem || !activeScope || (!watched && (!Number.isFinite(seconds) || seconds < 5))) return;
-    if (watchRecords.get(activeItem.key)?.watched && !watched) return;
-    const row = {...activeItem, watched, seconds:watched ? 0 : seconds};
-    watchRecords.set(row.key, row);
-    lastSaved = row.seconds;
-    host({action:'videoWatchUpdate', id:refresh ? ++watchSequence : 0, ...activeScope,
-      item:row.key, type:row.type, title:row.title, subtitle:row.subtitle,
-      artwork:row.thumb, seconds:row.seconds, watched});
-    if (refresh) renderWatch();
+  function currentScope(scope) {
+    return scope && scope.server === state?.serverId && scope.library === library && scope.kind === kind;
   }
 
-  function markUnwatched(item, scope) {
-    const {key, type, title, subtitle, thumb} = item;
-    if (item.watched) {
-      watchRecords.set(key, {...item, watched:false, seconds:0});
-      host({action:'videoWatchUpdate', id:++watchSequence, ...scope, item:key, type, title,
-        subtitle, artwork:thumb, explicitlyUnwatched:true, seconds:0});
-    } else {
-      watchRecords.delete(key);
-      host({action:'videoWatchClear', id:++watchSequence, ...scope, item:key, type});
-    }
-    renderWatch();
+  function writeWatch(item, scope, seconds, watched, refresh, playback = 'stopped') {
+    const row = {...item, watched, seconds, updatedAt:Math.floor(Date.now() / 1000)};
+    const visible = currentScope(scope);
+    if (visible) watchRecords.set(row.key, row);
+    refresh = refresh && visible;
+    const dismiss = playback === 'dismiss';
+    host({action:dismiss ? 'videoWatchClear' : 'videoWatchUpdate', dismiss, id:refresh ? ++watchSequence : 0, ...scope,
+      item:row.key, type:row.type, title:row.title, subtitle:row.subtitle, series:row.series,
+      artwork:row.thumb, duration:row.duration, seconds, watched, state:playback, explicitlyUnwatched:!dismiss && !watched && seconds === 0});
+    if (refresh || (visible && nativeFloating)) renderWatch();
+  }
+
+  function saveWatch(seconds, playback = 'playing', rewind = false) {
+    if (!activeItem || !activeScope || ended || markedDuringPlayback || !Number.isFinite(seconds) ||
+        seconds < 0 || seconds > 2592000 || (seconds < 5 && !(rewind && lastSaved >= 5))) return;
+    lastSaved = seconds < 5 ? 0 : seconds;
+    writeWatch(activeItem, activeScope, lastSaved, false, false, playback);
   }
 
   watchToggle.onclick = () => {
     if (!activeItem || !activeScope) return;
-    if (watchFor(activeItem).watched) markUnwatched(activeItem, activeScope);
-    else saveWatch(0, true, true);
+    markedDuringPlayback = true;
+    writeWatch(activeItem, activeScope, 0, !watchFor(activeItem).watched, true);
   };
 
   function videoServer(value = state) { return value?.videoServer || value?.serverId || ''; }
@@ -292,10 +385,11 @@
   });
 
   function syncTabs() {
-    get('music').setAttribute('aria-pressed', String(!kind && !downloadsOpen));
+    get('music').setAttribute('aria-pressed', String(!kind && !downloadsOpen && !streamOpen));
+    get('istream').setAttribute('aria-pressed', String(streamOpen));
     get('tool-drive').setAttribute('aria-pressed', String(archiveOpen));
     get('downloads').setAttribute('aria-pressed', String(downloadsOpen));
-    get('music-sections').hidden = Boolean(kind || downloadsOpen);
+    get('music-sections').hidden = Boolean(kind || downloadsOpen || streamOpen);
     window.syncMusicSectionSelection?.();
     for (const [type, tab] of tabs) {
       tab.hidden = !visibleSections.includes(type);
@@ -312,10 +406,10 @@
     const restored = available.find(row => row.id === preferred)?.id || available[0]?.id ||
       ((state.waitingForVideo || state.videoConnectionError) ? preview?.library : '') || '';
     if (library !== restored) {
+      resetWatch();
       parent = [];
-      watchRecords.clear();
+      closeDetails();
     }
-    if (library !== restored) closeDetails();
     library = restored;
     libraryReady = available.some(row => row.id === library);
     const choices = libraryReady ? available : (restored ? [{name:preview.name, id:restored}] : []);
@@ -332,6 +426,8 @@
   window.plexVideoState = value => {
     const previous = state;
     state = value;
+    if (streamOpen) reportStreamBounds();
+    if (nativeFloating && activeScope?.server !== videoServer()) closePlayback();
     if (!videoServer()) {
       showMusic();
       syncTabs();
@@ -351,8 +447,7 @@
         closeDetails();
         if (dialog.open) dialog.close();
         if (matchDialog.open) matchDialog.close();
-        watchRecords.clear();
-        ++watchSequence;
+        resetWatch();
         parent = [];
         search.value = '';
       }
@@ -362,7 +457,7 @@
 
   function present() {
     document.documentElement.toggleAttribute('data-video-open', Boolean(kind));
-    window.renderHeaderForSection?.(archiveOpen ? 'toolDrive' : downloadsOpen ? 'downloads' : kind || 'music');
+    window.renderHeaderForSection?.(streamOpen ? 'istream' : archiveOpen ? 'toolDrive' : downloadsOpen ? 'downloads' : kind || 'music');
     browser.hidden = !kind;
     syncTabs();
   }
@@ -372,12 +467,11 @@
     closeDetails();
     kind = '';
     if (matchDialog.open) matchDialog.close();
-    watchRecords.clear();
-    ++watchSequence;
+    resetWatch();
     ++pending;
     clearTimeout(timer);
     if (dialog.open) dialog.close();
-    else host({action:'videoClose'});
+    else if (!nativeFloating) host({action:'videoClose'});
     present();
     window.renderMusicPage?.();
   }
@@ -393,6 +487,7 @@
   window.plexVideoExit = () => {
     rememberSection('');
     showMusic();
+    if (streamOpen) openStreamSection(false);
     if (archiveOpen) openArchive(false);
     if (downloadsOpen) openDownloads(false);
   };
@@ -415,10 +510,11 @@
 
   function openSection(type) {
     closeDetails();
+    if (streamOpen) openStreamSection(false);
     if (archiveOpen) openArchive(false);
     if (downloadsOpen) openDownloads(false);
     kind = type;
-    watchRecords.clear();
+    resetWatch();
     parent = [];
     search.value = '';
     present();
@@ -516,12 +612,44 @@
     }));
   };
 
-  function reportArchiveBounds() {
-    const visible = archiveOpen && !document.querySelector('dialog[open]');
-    const {left, top, width, height} = toolDrivePanel.getBoundingClientRect();
+  function panelBounds(panel, open) {
+    if (!open || document.querySelector('dialog[open]')) return {visible:false};
+    const {left, top, width, height} = panel.getBoundingClientRect();
     const unit = (value, size) => Math.round(value * 10000 / Math.max(1, size));
-    host({action:'toolDrivePanel', visible, pause:!archiveOpen, left:unit(left,innerWidth), top:unit(top,innerHeight),
-          width:unit(width,innerWidth), height:unit(height,innerHeight),
+    return {visible:width > 0 && height > 0, left:unit(left,innerWidth), top:unit(top,innerHeight),
+            width:unit(width,innerWidth), height:unit(height,innerHeight)};
+  }
+
+  function reportStreamBounds() {
+    host({action:'iStreamPanel', ...panelBounds(streamPanel, streamOpen), ...window.plexVideoCacheSelection()});
+  }
+  function openStreamSection(open) {
+    if (open) {
+      showMusic();
+      if (archiveOpen) openArchive(false);
+      if (downloadsOpen) openDownloads(false);
+      get('istream-status').textContent = 'Loading iStream…';
+      get('istream-retry').hidden = true;
+    }
+    streamOpen = open;
+    document.documentElement.toggleAttribute('data-istream-open', open);
+    streamPanel.hidden = !open;
+    present();
+    reportStreamBounds();
+    if (!open) window.renderMusicPage?.();
+  }
+  get('istream').onclick = get('istream-retry').onclick = () => {
+    rememberSection('istream');
+    openStreamSection(true);
+  };
+  window.iStreamError = message => {
+    get('istream-status').textContent = message;
+    get('istream-retry').hidden = false;
+  };
+  window.iStreamPlaying = () => window.windowsPlayback?.action({action:'pause'});
+
+  function reportArchiveBounds() {
+    host({action:'toolDrivePanel', ...panelBounds(toolDrivePanel, archiveOpen), pause:!archiveOpen,
           entry:archiveEntry, motion:archiveMotion, appearance:archiveAppearance()});
   }
   function archiveAppearance() {
@@ -543,6 +671,7 @@
     const entering = open && !archiveOpen;
     if (open) {
       showMusic();
+      if (streamOpen) openStreamSection(false);
       if (downloadsOpen) openDownloads(false);
       window.windowsPlayback?.action({action:'pause'});
     }
@@ -562,20 +691,28 @@
     rememberSection('toolDrive');
     openArchive(true);
   };
-  new ResizeObserver(() => { if (archiveOpen) reportArchiveBounds(); }).observe(toolDrivePanel);
-  new MutationObserver(() => { if (archiveOpen) reportArchiveBounds(); })
-    .observe(document.body, {subtree:true, attributes:true, attributeFilter:['open']});
+  function refreshPanels() {
+    if (streamOpen) reportStreamBounds();
+    if (archiveOpen) reportArchiveBounds();
+  }
+  const panelObserver = new ResizeObserver(refreshPanels);
+  panelObserver.observe(toolDrivePanel);
+  panelObserver.observe(streamPanel);
+  window.addEventListener('resize', refreshPanels);
+  new MutationObserver(refreshPanels).observe(document.body, {subtree:true, attributes:true, attributeFilter:['open']});
   new MutationObserver(() => { if (archiveOpen) reportArchiveBounds(); })
     .observe(document.documentElement, {attributes:true, attributeFilter:['style', 'data-theme', 'data-glass-hover', 'data-glass-tint', 'data-artwork-colors', 'data-animated-gradient', 'data-gradient-motion']});
-  function resumeArchive() {
+  function resumeSection() {
+    if (preferredKind === 'istream') openStreamSection(true);
     if (preferredKind === 'toolDrive') openArchive(true);
     if (preferredKind === 'downloads') openDownloads(true);
   }
-  window.addEventListener('DOMContentLoaded', resumeArchive, {once:true});
+  window.addEventListener('DOMContentLoaded', resumeSection, {once:true});
 
   function openDownloads(open) {
     if (open) {
       showMusic();
+      if (streamOpen) openStreamSection(false);
       if (archiveOpen) openArchive(false);
     }
     downloadsOpen = open;
@@ -631,7 +768,7 @@
   };
   function playDownload(row) {
     const player = window.windowsPlayback;
-    if (row.kind === 'music') player.prepareAudio();
+    if (row.kind === 'music') { player.checkpoint?.(); player.prepareAudio(); }
     else player.action({action:'pause'});
     host({action:row.kind === 'music' ? 'offlinePlay' : 'offlineVideo', media:row.id, title:row.title});
   }
@@ -724,11 +861,16 @@
     configure();
   };
   get('video-back').onclick = () => { parent.pop(); browse(); };
-  search.oninput = () => { clearTimeout(timer); ++pending; timer = setTimeout(browse, 280); };
+  search.oninput = () => {
+    clearTimeout(timer);
+    ++pending;
+    if (search.value.trim()) watchShelf.hidden = true;
+    timer = setTimeout(browse, 280);
+  };
   loadMore.onclick = () => { if (next !== null && !busy) browse(next); };
   retry.onclick = () => {
     if (!libraryReady && state.videoConnectionError) host({action:'servers'});
-    else browse(listOffset);
+    else { browse(listOffset); refreshWatch(); }
   };
   window.plexVideoListing = reply => {
     if (!kind || reply.id !== pending) return;
@@ -739,6 +881,7 @@
       rendered.clear();
     }
     const previousCount = rendered.size;
+    for (const row of reply.items || []) rememberPlex(row);
     renderItems(reply.items, true);
     if (rendered.size === previousCount || next <= listOffset) next = null;
     if (pageSize === 'all' && next !== null) { browse(next); return; }
@@ -787,11 +930,15 @@
       if (row.type === 'episode') {
         const nextEpisode = node('small', 'Next Unwatched');
         nextEpisode.className = 'next-episode';
+        labels.append(nextEpisode);
+      }
+      if (row.type === 'movie' || row.type === 'episode') {
         const progress = node('progress');
         progress.className = 'episode-progress';
         progress.max = 1;
-        progress.setAttribute('aria-label', 'Episode progress');
-        labels.append(nextEpisode, progress);
+        progress.hidden = true;
+        progress.setAttribute('aria-label', row.type === 'movie' ? 'Movie progress' : 'Episode progress');
+        labels.append(progress);
       }
       tile.append(poster, labels);
       tile.onclick = () => {
@@ -840,7 +987,8 @@
   function updateMovieActions() {
     if (!selectedDetail || selectedDetail.type === 'show') return;
     const watch = watchFor(selectedDetail);
-    const resume = watch && !watch.watched && watch.seconds >= 5;
+    const resume = resumable(watch);
+    get('movie-restart').hidden = !resume;
     get('movie-play').textContent = resume ? 'Resume' : (selectedDetail.type === 'episode' ? 'Play Episode' : 'Play Movie');
     get('movie-watch').textContent = watch?.watched ? 'Mark Unwatched' : 'Mark Watched';
     showMovieText(get('movie-resume'), resume ? 'Continue at ' + watchTime(watch.seconds) : '');
@@ -872,7 +1020,7 @@
     const show = item.type === 'show';
     listingHeader.hidden = true;
     listingContent.hidden = get('show-browse').hidden = !show;
-    for (const id of ['movie-play','movie-download','movie-watch','movie-resume']) get(id).hidden = show;
+    for (const id of ['movie-play','movie-restart','movie-download','movie-watch','movie-resume']) get(id).hidden = show;
     get('movie-match').hidden = item.type === 'episode';
     moviePage.hidden = false;
     moviePage.dataset.kind = item.type;
@@ -943,6 +1091,7 @@
     }
   });
   get('movie-play').onclick = () => { if (selectedDetail && selectedDetail.type !== 'show') open(selectedDetail); };
+  get('movie-restart').onclick = () => { if (selectedDetail && selectedDetail.type !== 'show') open(selectedDetail, true); };
   get('movie-match').onclick = () => { if (selectedDetail) openMatch(selectedDetail); };
   get('movie-download').onclick = () => {
     if (!selectedDetail || selectedDetail.type === 'show') return;
@@ -952,16 +1101,7 @@
   };
   get('movie-watch').onclick = () => {
     if (!selectedDetail || selectedDetail.type === 'show') return;
-    const {key, type, title, subtitle, thumb} = selectedDetail;
-    if (watchFor(selectedDetail).watched) {
-      markUnwatched(selectedDetail, watchContext());
-      return;
-    } else {
-      watchRecords.set(key, {...selectedDetail, watched:true, seconds:0});
-      host({action:'videoWatchUpdate', id:++watchSequence, ...watchContext(), item:key,
-        type, title, subtitle, artwork:thumb, watched:true, seconds:0});
-    }
-    renderWatch();
+    writeWatch(selectedDetail, watchContext(), 0, !watchFor(selectedDetail).watched, true);
   };
 
   function requestVideoDetails() {
@@ -1023,58 +1163,102 @@
     if (!selectedDetail || reply.id !== videoDetailSequence || reply.key !== selectedDetail.key) return;
     showMovieText(get('movie-detail-status'), reply.error || '');
     get('movie-detail-retry').hidden = !reply.error;
-    if (!reply.error) { currentDetailMetadata = reply; renderVideoDetails(reply); }
+    if (!reply.error) {
+      currentDetailMetadata = reply;
+      if (reply.watch) {
+        selectedDetail = {...selectedDetail, ...reply.watch};
+        rememberPlex(selectedDetail);
+        renderWatch();
+      }
+      renderVideoDetails(reply);
+    }
   };
 
-  function open(item) {
+  function open(item, restart = false) {
+    if (nativeFloating) closePlayback();
     activeItem = item;
+    markedDuringPlayback = false;
+    startingOver = restart;
     activeScope = watchContext();
     selectedVersion = -1;
     versionField.hidden = true;
     const watch = watchFor(item);
-    lastSaved = watch.watched ? 0 : watch.seconds || 0;
-    renderWatch();
-    get('video-playing-title').textContent = item.title;
+    lastSaved = !restart && resumable(watch) ? watch.seconds : 0;
+    watchToggle.textContent = watch.watched ? 'Mark Unwatched' : 'Mark Watched';
+    get('video-playing-title').textContent = [item.series, item.title].filter(Boolean).join(' · ');
     get('video-playing-summary').textContent = item.summary || '';
     if (!dialog.open) dialog.showModal();
-    requestPlayback();
+    requestPlayback(true);
   }
 
   function setDisplayControls(available) {
     fullscreen.disabled = pip.disabled = !available;
   }
 
-  function requestDisplay(mode) {
-    host({action:'videoDisplay', mode});
+  let pipSize;
+  function webVideoSize() {
+    if (!dialog.open || video.hidden || nativeActive || nativeFloating || failed || source?.id !== playbackID) return;
+    // A source change can leave the previous video's dimensions visible until load starts.
+    if (video.readyState < 1 || (video.currentSrc && video.currentSrc !== video.src)) return {width:0, height:0};
+    return {width:video.videoWidth, height:video.videoHeight};
   }
+
+  function requestDisplay(mode) {
+    if (mode !== 'floating') {
+      host({action:'videoDisplay', mode});
+      return;
+    }
+    pipSize = webVideoSize();
+    if (pipSize) host({action:'videoDisplay', mode, ...pipSize});
+  }
+
+  function updatePipSize() {
+    if (dialog.dataset.display !== 'floating') return;
+    const size = webVideoSize();
+    if (!size?.width || !size.height) return;
+    // Adaptive streams can change resolution without changing the picture shape.
+    if (pipSize?.width && pipSize.height && pipSize.width * size.height === size.width * pipSize.height) return;
+    pipSize = size;
+    host({action:'videoPipSize', ...size});
+  }
+
+  video.addEventListener('resize', updatePipSize);
 
   let hideExitTimer;
   function revealFullscreenExit() {
     clearTimeout(hideExitTimer);
     restore.hidden = false;
-    hideExitTimer = setTimeout(() => { restore.hidden = true; }, 3000);
+    hideExitTimer = setTimeout(() => { restore.hidden = true; }, 2000);
   }
 
-  dialog.addEventListener('pointermove', event => {
-    if (dialog.dataset.display === 'fullscreen' && event.pointerType !== 'touch') revealFullscreenExit();
+  dialog.addEventListener('pointermove', () => {
+    if (dialog.dataset.display === 'floating' ||
+        (dialog.dataset.display === 'fullscreen' && !video.dataset.customControls)) revealFullscreenExit();
   });
 
   window.plexVideoDisplay = display => {
     if (!dialog.open) return;
     if (display === 'inline') delete dialog.dataset.display;
     else dialog.dataset.display = display;
-    video.controls = display !== 'floating';
+    video.controls = !video.dataset.customControls && display !== 'floating';
     clearTimeout(hideExitTimer);
+    restore.textContent = 'Exit Fullscreen';
     restore.hidden = display !== 'fullscreen';
     if (display === 'fullscreen') {
+      if (!video.dataset.customControls) revealFullscreenExit();
+      else restore.hidden = true;
+      video.focus();
+    }
+    else if (display === 'floating') {
+      updatePipSize();
+      restore.textContent = 'Return to player';
       revealFullscreenExit();
       video.focus();
     }
-    else if (display === 'floating') video.focus();
     else if (!fullscreen.disabled) fullscreen.focus();
   };
 
-  fullscreen.onclick = () => requestDisplay('fullscreen');
+  fullscreen.onclick = () => requestDisplay(dialog.dataset.display === 'fullscreen' ? 'inline' : 'fullscreen');
   pip.onclick = () => requestDisplay('floating');
   restore.onclick = () => requestDisplay('inline');
   dialog.addEventListener('cancel', event => {
@@ -1091,7 +1275,9 @@
     }
   });
 
-  function requestPlayback() {
+  let resolveStart = false;
+  function requestPlayback(initial = false) {
+    resolveStart = initial;
     clearNext();
     subtitleMode = subtitleDefault.value === 'automatic' ? 'automatic' : 'off';
     source = null;
@@ -1115,22 +1301,24 @@
     if (hls) { hls.destroy(); hls = null; }
     video.removeAttribute('src');
     video.load();
-    host({action:'videoPlay', ...activeScope, id:++pending, item:activeItem.key,
+    host({action:'videoPlay', ...activeScope, id:--playbackID, item:activeItem.key,
       type:activeItem.type, version:selectedVersion, subtitles:subtitleMode});
   }
 
   function onEnded() {
     if (ended || !activeItem) return;
     ended = true;
-    saveWatch(0, true, true);
-    if (!source?.canAdvance) return;
+    lastSaved = 0;
+    writeWatch(activeItem, activeScope, 0, true, true);
+    if (!source?.canAdvance || !currentScope(activeScope)) return;
+    if (nativeFloating) window.plexNativeFloating(false);
     upNext.hidden = false;
     nextHeading.textContent = 'Finding the next unwatched episode…';
-    host({action:'videoNext', ...activeScope, id:pending, item:activeItem.key});
+    host({action:'videoNext', ...activeScope, id:playbackID, item:activeItem.key});
   }
 
   window.plexVideoNext = reply => {
-    if (!dialog.open || !ended || reply.id !== pending) return;
+    if (!dialog.open || !ended || reply.id !== playbackID) return;
     nextEpisode = reply.item || null;
     if (!nextEpisode) {
       nextHeading.textContent = reply.error ? 'Couldn’t look up the next episode.' : 'You’re caught up with this show.';
@@ -1184,6 +1372,8 @@
     const candidate = candidates.shift();
     if (!candidate) { compatibility(); return; }
     activeVersion = candidate.index;
+    resumeAt = lastSaved;
+    awaitingSeek = resumeAt >= 5;
     if (candidate.native) {
       nativeActive = true;
       video.removeAttribute('src');
@@ -1193,7 +1383,7 @@
       mode.textContent = 'Direct Play · VLC';
       alternate.hidden = true;
       window.windowsPlayback.action({action:'pause'});
-      host({action:'videoNative', id:pending, url:candidate.url, title:get('video-playing-title').textContent, resume:lastSaved,
+      host({action:'videoNative', id:playbackID, url:candidate.url, title:get('video-playing-title').textContent, resume:lastSaved,
         advance:Boolean(source.canAdvance), versions:(source.versions || []).length > 1, subtitles:subtitleMode});
       return;
     }
@@ -1221,7 +1411,7 @@
     video.hidden = false;
     setDisplayControls(true);
     if (window.Hls?.isSupported()) {
-      hls = new window.Hls({enableWorker:false});
+      hls = new window.Hls({enableWorker:false, startPosition:awaitingSeek ? resumeAt : -1});
       hls.on(window.Hls.Events.ERROR, (_, data) => {
         if (data.fatal) showError('Plex couldn’t transcode this video. Check that transcoding is enabled and available on your server.');
       });
@@ -1236,70 +1426,112 @@
     }
   }
   alternate.onclick = () => compatibility();
+  window.plexNativeFloating = floating => {
+    if (!activeItem || nativeFloating === floating) return;
+    nativeFloating = floating;
+    if (floating) dialog.close();
+    else if (!dialog.open) dialog.showModal();
+  };
   window.plexNativeVideo = reply => {
-    if (!dialog.open || reply.id !== pending) return;
-    if (reply.result === 'progress') { saveWatch(reply.seconds); return; }
-    if (reply.result === 'ended') { nativeActive = false; onEnded(); return; }
-    if (reply.result === 'versions') {
-      nativeActive = false;
-      saveWatch(reply.seconds);
-      mode.textContent = 'Choose a version';
-      versionPlay.hidden = false;
-      versionPicker.focus();
+    if ((!dialog.open && !nativeFloating) || reply.id !== playbackID) return;
+    if (reply.result === 'progress' || reply.result === 'paused') {
+      if (ended && !source?.canAdvance) { ended = false; markedDuringPlayback = false; }
+      saveWatch(reply.seconds, reply.result === 'paused' ? 'paused' : 'playing', true);
+      return;
+    }
+    if (reply.result === 'ended') {
+      nativeActive = !source?.canAdvance;
+      onEnded();
+      if (source?.canAdvance && !currentScope(activeScope)) closePlayback();
       return;
     }
     if (reply.result === 'closed') {
-      saveWatch(reply.seconds);
-      dialog.close();
+      saveWatch(reply.seconds, 'stopped');
+      if (nativeFloating) closePlayback();
+      else dialog.close();
+      return;
+    }
+    if (nativeFloating) window.plexNativeFloating(false);
+    nativeActive = false;
+    if (reply.result === 'versions') {
+      saveWatch(reply.seconds, 'paused');
+      mode.textContent = 'Choose a version';
+      versionPlay.hidden = false;
+      versionPicker.focus();
     } else if (reply.result === 'fallback') {
       saveWatch(reply.seconds);
       compatibility(reply.seconds);
-    } else {
-      nativeActive = false;
-      direct();
-    }
+    } else direct();
   };
   video.addEventListener('loadedmetadata', () => {
+    updatePipSize();
     for (let index = 0; index < video.textTracks.length; index++)
       initializeSubtitle(video.textTracks[index]);
-    if (awaitingSeek && resumeAt < video.duration) video.currentTime = resumeAt;
-    else awaitingSeek = false;
+    applyResume();
   });
-  video.addEventListener('seeked', () => { awaitingSeek = false; });
+
+  function applyResume() {
+    if (nativeActive || !source || video.readyState < 1) return;
+    if (Number.isFinite(video.duration) && video.duration > 0) activeItem.duration = video.duration;
+    if (!awaitingSeek || video.seeking || !(video.duration > 0)) return;
+    if (resumeAt >= video.duration || Math.abs(video.currentTime - resumeAt) < 0.5) awaitingSeek = false;
+    else video.currentTime = resumeAt;
+  }
+
+  function reportPosition(playback = video.paused ? 'paused' : 'playing') {
+    if (source && !video.hidden && !nativeActive && !awaitingSeek && !video.seeking && !failed && !video.ended)
+      saveWatch(video.currentTime, playback);
+  }
+  video.addEventListener('durationchange', applyResume);
+  video.addEventListener('canplay', applyResume);
+  video.addEventListener('seeked', () => {
+    if (awaitingSeek) { applyResume(); return; }
+    if (source && !nativeActive && !failed && !video.ended) saveWatch(video.currentTime, video.paused ? 'paused' : 'playing', true);
+  });
+  video.addEventListener('pause', () => reportPosition('paused'));
+  window.addEventListener('pagehide', () => reportPosition('stopped'));
+  document.addEventListener('visibilitychange', () => { if (document.hidden) reportPosition(); });
   video.addEventListener('timeupdate', () => {
-    if (!nativeActive && !awaitingSeek && Date.now() - lastReport >= 5000) {
+    if (Date.now() - lastReport >= 5000) {
       lastReport = Date.now();
-      saveWatch(video.currentTime);
+      reportPosition();
     }
   });
   video.addEventListener('ended', () => {
     if (dialog.open && !nativeActive && !failed) onEnded();
   });
-  video.addEventListener('play', () => window.windowsPlayback.action({action:'pause'}));
+  video.addEventListener('play', () => {
+    if (ended) { ended = markedDuringPlayback = false; clearNext(); }
+    window.windowsPlayback.action({action:'pause'});
+  });
   video.addEventListener('error', () => {
     if (!dialog.open || !source || failed || (!video.getAttribute('src') && !hls)) return;
     if (usingFallback) showError('Plex couldn’t play the compatibility stream.');
-    else direct();
+    else { reportPosition(); direct(); }
   });
   get('video-done').onclick = () => dialog.close();
   dialog.addEventListener('close', () => {
-    if (!nativeActive && !awaitingSeek && !failed) saveWatch(video.currentTime);
+    if (!nativeFloating && !dialog.open && activeItem) closePlayback();
+  });
+  function closePlayback() {
+    reportPosition('stopped');
+    nativeFloating = false;
     clearNext();
     delete dialog.dataset.display;
     clearTimeout(hideExitTimer);
-    video.controls = true;
+    video.controls = !video.dataset.customControls;
     restore.hidden = true;
     setDisplayControls(false);
     activeItem = activeScope = null;
-    ++pending;
+    --playbackID;
     video.pause();
     if (hls) { hls.destroy(); hls = null; }
     source = null;
     video.removeAttribute('src');
     video.load();
     host({action:'videoClose'});
-    refreshWatch();
-  });
+    refreshWatch(true);
+  }
 
   function showError(message) {
     failed = true;
@@ -1318,23 +1550,37 @@
   }
 
   window.plexVideoSource = payload => {
-    if (!dialog.open || payload.id !== pending || !validSource.test(payload.hls)) return;
+    if (!dialog.open || payload.id !== playbackID || !validSource.test(payload.hls)) return;
     source = payload;
+    // A detail page, search result or launch preview may have been opened
+    // before either the library page or the watch snapshot finished loading.
+    if (payload.watch) {
+      activeItem = {...activeItem, ...payload.watch};
+      rememberPlex(activeItem);
+    }
+    if (resolveStart) {
+      const latest = watchFor(activeItem);
+      lastSaved = !startingOver && resumable(latest) ? latest.seconds : 0;
+      watchToggle.textContent = latest.watched ? 'Mark Unwatched' : 'Mark Watched';
+    }
     const versions = payload.versions || [];
     versionPicker.replaceChildren(new Option('Automatic', '-1'),
       ...versions.map(row => new Option(row.label, String(row.index))));
     versionPicker.value = String(selectedVersion);
     versionField.hidden = versions.length < 2;
     versionPicker.disabled = false;
-    candidates = (payload.direct || []).filter(row => validSource.test(row.url))
-      .map(row => ({...row, score:row.native ? 3 : directScore(row)}))
-      .sort((a, b) => b.score - a.score);
+    candidates = (payload.direct || []).filter(row => validSource.test(row.url)).flatMap(row => {
+      const score = directScore(row);
+      const browser = {...row, native:false, score};
+      if (!row.canNative && !row.native) return [browser];
+      const vlc = {...row, native:true, score:3};
+      return score ? [vlc, browser] : [vlc];
+    }).sort((a, b) => b.score - a.score);
     direct();
   };
   window.plexVideoError = reply => {
-    if (reply.id !== pending) return;
-    if (dialog.open) showError(reply.message);
-    else {
+    if (reply.id === playbackID && dialog.open) showError(reply.message);
+    else if (reply.id === pending) {
       busy = false;
       status.textContent = reply.message;
       retry.hidden = false;

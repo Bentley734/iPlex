@@ -22,7 +22,7 @@ namespace MusicRoom
         readonly Dictionary<string, string> videoArtIds = new Dictionary<string, string>();
         readonly Dictionary<string, VideoResource> videoResources = new Dictionary<string, VideoResource>();
         readonly Dictionary<Uri, string> videoAliases = new Dictionary<Uri, string>();
-        CancellationTokenSource videoJob, videoDetailsJob;
+        CancellationTokenSource videoJob, videoDetailsJob, videoProgressJob;
         string activeVideoServer, activeVideoLibrary, activeVideoKey, activeVideoShow;
 
         sealed class VideoResource
@@ -30,7 +30,7 @@ namespace MusicRoom
             public Server Server;
             public Uri Target;
             public string Mime;
-            public bool Matroska, Started;
+            public bool NativeFile, Started;
         }
 
         static readonly Dictionary<string, string> VideoMimes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
@@ -39,7 +39,12 @@ namespace MusicRoom
             { ".mpg", "video/mpeg" }, { ".mpeg", "video/mpeg" }, { ".ts", "video/mp2t" },
             { ".m2ts", "video/mp2t" }, { ".ogv", "video/ogg" }, { ".wmv", "video/x-ms-wmv" },
             { ".3gp", "video/3gpp" }, { ".3g2", "video/3gpp2" }, { ".asf", "video/x-ms-asf" },
-            { ".vob", "video/mpeg" }, { ".flv", "video/x-flv" }
+            { ".vob", "video/mpeg" }, { ".flv", "video/x-flv" }, { ".f4v", "video/mp4" },
+            { ".mts", "video/mp2t" }, { ".m2t", "video/mp2t" }, { ".m2v", "video/mpeg" },
+            { ".mpe", "video/mpeg" }, { ".mpv", "video/mpeg" }, { ".divx", "video/x-msvideo" },
+            { ".qt", "video/quicktime" }, { ".ogm", "video/ogg" }, { ".mxf", "application/mxf" },
+            { ".h264", "video/h264" }, { ".h265", "video/h265" }, { ".hevc", "video/h265" },
+            { ".rm", "application/vnd.rn-realmedia" }, { ".rmvb", "application/vnd.rn-realmedia-vbr" }
         };
 
         string RegisterVideoArt(string server, string library, string path, bool cache = false)
@@ -136,6 +141,8 @@ namespace MusicRoom
 
         void ResetVideoLibraries()
         {
+            if (videoProgressJob != null) videoProgressJob.Cancel();
+            if (videoDetailsJob != null) videoDetailsJob.Cancel();
             videoSections.Clear();
             ++matchSearch;
             videoMatches = new VideoMatch[0];
@@ -167,14 +174,14 @@ namespace MusicRoom
             catch (Exception) { }
         }
 
-        string RegisterVideoResource(Server server, Uri target, string mime, bool matroska = false)
+        string RegisterVideoResource(Server server, Uri target, string mime, bool nativeFile = false)
         {
             string alias;
             if (videoAliases.TryGetValue(target, out alias)) return VideoOrigin + alias;
             if (videoResources.Count >= 30000) throw Problem("The Plex video playlist is too large.");
             alias = Guid.NewGuid().ToString("N");
             videoAliases.Add(target, alias);
-            videoResources.Add(alias, new VideoResource { Server = server, Target = target, Mime = mime, Matroska = matroska });
+            videoResources.Add(alias, new VideoResource { Server = server, Target = target, Mime = mime, NativeFile = nativeFile });
             return VideoOrigin + alias;
         }
 
@@ -295,44 +302,50 @@ namespace MusicRoom
             string kind = Str(request, "kind"), library = Str(request, "library"), key = Str(request, "item");
             string expected = Str(request, "type");
             Server server;
+            bool watchAction = action == "videoWatchState" || action == "videoWatchUpdate" || action == "videoWatchClear";
             if (!servers.TryGetValue(selectedServer, out server) ||
                 !videoSections.Any(s => s.id == library && s.type == kind))
             {
+                if (watchAction) return;
                 if (action == "videoDetails")
                     Send("plexVideoDetails", new { id, key, error = "Choose a video library first." });
                 else Send("plexVideoError", new { id, message = "Choose a video library first." });
                 return;
             }
+            AdoptLegacyWatch(server.Id);
             if (action == "videoNext" && (Str(request, "server") != server.Id || kind != "show"
                 || activeVideoServer != server.Id || activeVideoLibrary != library || activeVideoKey != key)) return;
-            bool watchAction = action == "videoWatchState" || action == "videoWatchUpdate" || action == "videoWatchClear";
-            if (watchAction && Str(request, "server") != server.Id) return;
+            if ((watchAction || action == "videoPlay") && Str(request, "server") != server.Id) return;
             if (action == "videoWatchState")
             {
                 SendVideoWatchState(server, library, id);
+                if (!Object.Equals(Get(request, "localOnly"), true))
+                {
+                    FlushVideoProgress(server.Id);
+                    await LoadPlexProgress(server, library, kind, id);
+                }
                 return;
             }
             if (action == "videoWatchUpdate" || action == "videoWatchClear")
             {
                 if (!ItemID.IsMatch(key) || expected != (kind == "movie" ? "movie" : "episode")) return;
-                if (action == "videoWatchClear") videoWatch.Clear(server.Id, library, key);
+                if (action == "videoWatchClear")
+                {
+                    if (Object.Equals(Get(request, "dismiss"), true))
+                        SaveWatchProgress(server.Id, library, key, expected, request, 0, false, false, "dismiss");
+                    else videoWatch.Clear(VideoScope(server.Id), library, key);
+                }
                 else
                 {
                     double seconds;
                     bool watched = Object.Equals(Get(request, "watched"), true);
                     bool explicitlyUnwatched = !watched && Object.Equals(Get(request, "explicitlyUnwatched"), true);
                     if (!Double.TryParse(Str(request, "seconds"), NumberStyles.Float, CultureInfo.InvariantCulture, out seconds)
-                        || Double.IsNaN(seconds) || Double.IsInfinity(seconds) || seconds > 2592000 || (!watched && !explicitlyUnwatched && seconds < 5)) return;
-                    var artwork = Str(request, "artwork");
-                    var title = Str(request, "title");
-                    var subtitle = Str(request, "subtitle");
-                    string payload = Json().Serialize(new {
-                        key, type = expected, title = title.Substring(0, Math.Min(200, title.Length)),
-                        subtitle = subtitle.Substring(0, Math.Min(120, subtitle.Length)),
-                        artwork = artwork.Length < 180 && ArtPath.IsMatch(artwork) ? artwork : "",
-                        watched, seconds = watched || explicitlyUnwatched ? 0 : seconds
-                    });
-                    videoWatch.Save(server.Id, library, key, watched, payload, explicitlyUnwatched);
+                        || Double.IsNaN(seconds) || Double.IsInfinity(seconds) || seconds < 0 || seconds > 2592000 ||
+                        (!watched && !explicitlyUnwatched && seconds < 5)) return;
+                    string state = Str(request, "state");
+                    if (state != "playing" && state != "paused") state = "stopped";
+                    SaveWatchProgress(server.Id, library, key, expected, request, seconds, watched, explicitlyUnwatched, state);
                     if (id == 0) return;
                 }
                 SendVideoWatchState(server, library, id);
@@ -382,12 +395,11 @@ namespace MusicRoom
                         ItemID.IsMatch(Str(row, "ratingKey")) && Str(row, "title").Length > 0 &&
                         (key.Length == 0 || !row.ContainsKey("parentRatingKey") || Str(row, "parentRatingKey") == key))
                         .GroupBy(row => Str(row, "ratingKey")).Select(group => group.First()).ToArray();
-                    var items = rows.Select(row => new {
-                        key = Str(row, "ratingKey"), type = expected, title = Str(row, "title"),
-                        summary = Str(row, "summary"), duration = Num(row, "duration") / 1000.0,
-                        seconds = Num(row, "viewOffset") / 1000.0, watched = Num(row, "viewCount") > 0, subtitle = expected == "episode" && Num(row, "index") > 0 ?
-                            "Episode " + Str(row, "index") : Str(row, "year"),
-                        thumb = ArtworkPath(row, "thumb"), artwork = RegisterVideoArt(server.Id, library, ArtworkPath(row, "thumb"), savePreview)
+                    var items = rows.Select(row => {
+                        var item = ReconcileVideo(server.Id, library, row);
+                        item["summary"] = Str(row, "summary");
+                        item["artwork"] = RegisterVideoArt(server.Id, library, ArtworkPath(item, "thumb"), savePreview);
+                        return item;
                     }).ToArray();
                     if (savePreview) SaveLaunchVideo(server.Id, library, kind, rows);
                     int count = Rows(Get(container, "Metadata")).Count();
@@ -429,7 +441,7 @@ namespace MusicRoom
                         id, direct, hls = fallbacks[options.Length > 0 ? options[0].index : 0], fallbacks = fallbacks.ToDictionary(
                             pair => pair.Key.ToString(CultureInfo.InvariantCulture), pair => pair.Value),
                         versions = versions.Select(option => new { option.index, option.label }).ToArray(),
-                        canAdvance = activeVideoShow != null
+                        canAdvance = activeVideoShow != null, watch = ReconcileVideo(server.Id, library, item)
                     });
                 }
                 else if (action == "videoNext")
@@ -505,7 +517,7 @@ namespace MusicRoom
                         MediaLabel(Str(media, "audioCodec")), MediaLabel(Str(media, "container")) }.Where(value => value.Length > 0));
                 }).Where(value => value.Length > 0).ToArray();
                 Send("plexVideoDetails", new {
-                    id, key, summary = String.Concat(Str(row, "summary").Take(8000)), year = Str(row, "year"),
+                    id, key, watch = ReconcileVideo(server.Id, library, row), summary = String.Concat(Str(row, "summary").Take(8000)), year = Str(row, "year"),
                     minutes = duration > 0 && duration <= 259200000 ? duration / 60000 : 0,
                     classification = MediaLabel(Str(row, "contentRating")),
                     genres = Rows(Get(row, "Genre")).Take(12).Select(genre => Str(genre, "tag")).Where(value => value.Length > 0).ToArray(),
@@ -534,6 +546,7 @@ namespace MusicRoom
             public string url { get; set; }
             public string mime { get; set; }
             public bool native { get; set; }
+            public bool canNative { get; set; }
             public string video { get; set; }
             public string audio { get; set; }
         }
@@ -555,13 +568,15 @@ namespace MusicRoom
                 .Where(value => value.Length > 0));
             var parts = Rows(Get(media, "Part")).Take(2).ToArray();
             string part = parts.Length == 1 ? Str(parts[0], "key") : "", mime = "application/octet-stream", url = "";
-            string matchedMime;
+            string matchedMime = null;
             bool direct = PartPath(part);
-            if (direct && VideoMimes.TryGetValue(Path.GetExtension(part), out matchedMime)) mime = matchedMime;
-            bool native = mime == "video/x-matroska" || mime == "video/webm" ||
-                          container == "mkv" || container == "matroska" || container == "webm";
-            if (direct) url = RegisterVideoResource(server, new Uri(basis, part), mime, native);
-            return new VideoVersion { index = index, label = label, url = url, mime = mime, native = native,
+            bool canNative = direct && VideoMimes.TryGetValue(Path.GetExtension(part), out matchedMime);
+            if (canNative) mime = matchedMime;
+            // Only registered single-file Plex parts may open in VLC. HLS manifests
+            // and their child resources are always handled by the WebView proxy.
+            bool native = canNative && (mime != "video/mp4" || container == "mkv" || container == "matroska" || container == "webm");
+            if (direct) url = RegisterVideoResource(server, new Uri(basis, part), mime, canNative);
+            return new VideoVersion { index = index, label = label, url = url, mime = mime, native = native, canNative = canNative,
                 video = Str(media, "videoCodec").ToLowerInvariant(), audio = Str(media, "audioCodec").ToLowerInvariant() };
         }
 
@@ -594,7 +609,7 @@ namespace MusicRoom
 
         async Task<object> FindNextEpisode(Server server, string library, string show, string current, CancellationToken token)
         {
-            var watched = videoWatch.WatchedIds(server.Id, library);
+            var watched = videoWatch.WatchedIds(VideoScope(server.Id), library);
             var candidate = await WithServer(server, async basis =>
             {
                 var episodes = new List<Dictionary<string, object>>();
@@ -620,27 +635,210 @@ namespace MusicRoom
                 return NextEpisodeRow(episodes, current, watched);
             }, token);
             if (candidate == null) return null;
-            string thumb = ArtworkPath(candidate, "thumb");
-            var index = EpisodeOrder(candidate, "index");
-            var season = EpisodeOrder(candidate, "parentIndex");
-            return new {
-                key = Str(candidate, "ratingKey"), type = "episode", title = Str(candidate, "title"),
-                summary = Str(candidate, "summary"), subtitle = index != Int64.MaxValue && season != Int64.MaxValue ?
-                    "Season " + season + " · Episode " + index : "",
-                thumb, artwork = RegisterVideoArt(server.Id, library, thumb)
+            var next = ReconcileVideo(server.Id, library, candidate);
+            next["summary"] = Str(candidate, "summary");
+            next["artwork"] = RegisterVideoArt(server.Id, library, ArtworkPath(next, "thumb"));
+            return next;
+        }
+
+        static double WatchNumber(Dictionary<string, object> row, string name)
+        {
+            double value;
+            return Double.TryParse(Str(row, name), NumberStyles.Float, CultureInfo.InvariantCulture, out value)
+                && value > 0 && value <= 2592000 ? value : 0;
+        }
+
+        static double ResumeSeconds(Dictionary<string, object> row)
+        {
+            double position = WatchNumber(row, "seconds"), duration = WatchNumber(row, "duration");
+            return !Object.Equals(Get(row, "watched"), true) && position >= 5 && (duration == 0 || position < duration)
+                ? position : 0;
+        }
+
+        static Dictionary<string, object> WatchFromPlex(Dictionary<string, object> row)
+        {
+            bool episode = Str(row, "type") == "episode";
+            string subtitle = Str(row, "year");
+            if (episode)
+            {
+                long season = EpisodeOrder(row, "parentIndex"), number = EpisodeOrder(row, "index");
+                subtitle = number == Int64.MaxValue ? "" : season == Int64.MaxValue
+                    ? "Episode " + number : "S" + season + " E" + number;
+            }
+            long offset = Num(row, "viewOffset"), duration = Num(row, "duration");
+            bool inProgress = offset >= 5000 && offset <= 2592000000L && (duration <= 0 || offset < duration);
+            return new Dictionary<string, object> {
+                { "key", Str(row, "ratingKey") }, { "type", Str(row, "type") },
+                { "title", String.Concat(Str(row, "title").Take(200)) }, { "subtitle", String.Concat(subtitle.Take(120)) },
+                { "series", episode ? String.Concat(Str(row, "grandparentTitle").Take(200)) : "" },
+                { "thumb", ArtworkPath(row, "thumb", "grandparentThumb", "parentThumb") },
+                { "duration", duration / 1000.0 }, { "seconds", inProgress ? offset / 1000.0 : 0 },
+                // Plex keeps viewCount when a previously completed title is replayed.
+                { "watched", !inProgress && (Num(row, "viewCount") > 0 || (duration > 0 && offset >= duration)) },
+                { "updatedAt", Num(row, "lastViewedAt") }
             };
+        }
+
+        readonly HashSet<string> checkedVideoScopes = new HashSet<string>();
+
+        void AdoptLegacyWatch(string server)
+        {
+            // Old versions used the server alone. Only move rows created during
+            // this persisted sign-in. Do not report historical positions to Plex.
+            if (sessionOnly || account.Length == 0 || !File.Exists(TokenFile)) return;
+            string scope = VideoScope(server);
+            if (checkedVideoScopes.Contains(scope)) return;
+            try
+            {
+                long signedIn = new DateTimeOffset(File.GetLastWriteTimeUtc(TokenFile)).ToUnixTimeSeconds();
+                videoWatch.AdoptLegacy(server, scope, signedIn);
+                checkedVideoScopes.Add(scope);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
+        string VideoScope(string server)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            {
+                var bytes = Encoding.UTF8.GetBytes(LoginScope() + "|video|" + server);
+                return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "");
+            }
+        }
+
+        bool HasVideoIdentity(OfflineItem item)
+        {
+            return item.video != null && Regex.IsMatch(item.videoServer ?? "", @"^[A-Za-z0-9._-]{1,200}\z") &&
+                LoginScope().Length > 0 && item.videoScope == VideoScope(item.videoServer) &&
+                ItemID.IsMatch(item.videoLibrary ?? "") && ItemID.IsMatch(Str(item.video, "key")) &&
+                Str(item.video, "type") == item.kind && (item.kind == "movie" || item.kind == "episode");
+        }
+
+        void SaveDownloadedWatch(OfflineItem item, double position, bool finished, string state)
+        {
+            if (position < 0 || position > 2592000) return;
+            // An early pause on a new replay must not undo an existing watched mark.
+            if (!finished && position < 5 && OfflinePosition(item) < 5) return;
+            SaveWatchProgress(item.videoServer, item.videoLibrary, Str(item.video, "key"), item.kind, item.video,
+                position, finished, !finished && position < 5, finished ? "stopped" : state);
+        }
+
+        void SaveWatchProgress(string server, string library, string key, string type, Dictionary<string, object> row,
+            double seconds, bool watched, bool explicitlyUnwatched, string state)
+        {
+            if (watched || explicitlyUnwatched) seconds = 0;
+            double duration = WatchNumber(row, "duration");
+            string payload = Json().Serialize(new {
+                key, type, title = String.Concat(Str(row, "title").Take(200)),
+                subtitle = String.Concat(Str(row, "subtitle").Take(120)),
+                series = String.Concat(Str(row, "series").Take(200)),
+                artwork = ArtworkPath(row, "thumb", "artwork") ?? "",
+                duration, watched, seconds, dismissed = state == "dismiss"
+            });
+            videoWatch.Save(VideoScope(server), library, key, watched, payload, explicitlyUnwatched);
+            ReportVideoProgress(server, library, key, seconds, duration, watched, explicitlyUnwatched, state);
+        }
+
+        // A fresh read can supersede a local save, but never echo it back to Plex.
+        // A missing offset alone is not evidence that unsynced progress was reset.
+        Dictionary<string, object> ReconcileVideo(string server, string library, Dictionary<string, object> metadata)
+        {
+            var remote = WatchFromPlex(metadata);
+            if (Str(remote, "type") != "movie" && Str(remote, "type") != "episode") return remote;
+            string key = Str(remote, "key"), scope = VideoScope(server);
+            var local = videoWatch.Record(scope, library, key);
+            long viewed = Num(remote, "updatedAt");
+            if (local != null)
+            {
+                long saved = Num(local, "updatedAt");
+                bool syncedReset = viewed == 0 && ResumeSeconds(remote) == 0 &&
+                    (ResumeSeconds(local) > 0 || Object.Equals(Get(local, "watched"), true)) &&
+                    (Object.Equals(Get(local, "fromPlex"), true) || HasSyncedVideoProgress(server, library, key));
+                if (HasPendingVideoProgress(server, library, key) || (!syncedReset && viewed <= saved))
+                {
+                    remote["seconds"] = ResumeSeconds(local);
+                    remote["watched"] = Object.Equals(Get(local, "watched"), true);
+                    remote["updatedAt"] = saved;
+                    return remote;
+                }
+                if (syncedReset) remote["updatedAt"] = viewed = saved;
+            }
+            else if (ResumeSeconds(remote) == 0) return remote;
+            remote["artwork"] = Str(remote, "thumb");
+            remote["fromPlex"] = true;
+            videoWatch.Save(scope, library, key, Object.Equals(remote["watched"], true),
+                Json().Serialize(remote), false, viewed);
+            remote.Remove("artwork");
+            remote["reconciled"] = true;
+            return remote;
         }
 
         void SendVideoWatchState(Server server, string library, long id)
         {
-            var records = videoWatch.Records(server.Id, library).Select(value => {
-                var row = Map(value);
-                var path = Str(row, "artwork");
+            var records = videoWatch.Records(VideoScope(server.Id), library);
+            foreach (var row in records)
+            {
+                string path = ArtworkPath(row, "artwork");
                 row["thumb"] = path;
-                row["artwork"] = path.Length < 180 && ArtPath.IsMatch(path) ? RegisterVideoArt(server.Id, library, path) : "";
-                return row;
-            }).ToArray();
+                row["artwork"] = ResumeSeconds(row) > 0 ? RegisterVideoArt(server.Id, library, path) : "";
+            }
             Send("plexVideoWatchState", new { id, records });
+        }
+
+        void SendPlexProgress(Server server, string library, long id, Dictionary<string, object>[] records)
+        {
+            foreach (var row in records)
+                row["artwork"] = RegisterVideoArt(server.Id, library, ArtworkPath(row, "thumb"));
+            Send("plexVideoWatchState", new { id, plex = records });
+        }
+
+        async Task LoadPlexProgress(Server server, string library, string kind, long id)
+        {
+            // Fetch separately from the visible page. TV root listings contain shows,
+            // while resume offsets belong to individual episodes.
+            if (videoProgressJob != null) videoProgressJob.Cancel();
+            var job = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
+            videoProgressJob = job;
+            try
+            {
+                string path = "/library/sections/" + library + "/all?type=" + (kind == "movie" ? "1" : "4") +
+                    "&inProgress=1&sort=lastViewedAt%3Adesc&X-Plex-Container-Start=0&X-Plex-Container-Size=100";
+                var result = await WithServer(server, url => FetchPlex(HttpMethod.Get, new Uri(url, path),
+                    server.Token, job.Token, 8 * 1024 * 1024, 8), job.Token);
+                job.Token.ThrowIfCancellationRequested();
+                if (selectedServer != server.Id) return;
+                string type = kind == "movie" ? "movie" : "episode";
+                Func<Dictionary<string, object>, bool> valid = row => Str(row, "type") == type &&
+                    ItemID.IsMatch(Str(row, "ratingKey")) && Str(row, "title").Length > 0;
+                var records = Metadata(result, library).Where(valid).Take(100)
+                    .Select(row => ReconcileVideo(server.Id, library, row)).ToArray();
+                SendPlexProgress(server, library, id, records);
+
+                // Titles completed or reset elsewhere drop out of the in-progress
+                // listing. Confirm those offsets against their individual metadata
+                // before removing them. A partial or failed response clears nothing.
+                var listed = new HashSet<string>(records.Select(row => Str(row, "key")));
+                var missing = videoWatch.Records(VideoScope(server.Id), library)
+                    .Where(row => Str(row, "type") == type && ResumeSeconds(row) > 0)
+                    .Select(row => Str(row, "key")).Where(key => ItemID.IsMatch(key) && !listed.Contains(key))
+                    .Take(24).ToArray();
+                if (missing.Length == 0) return;
+                var lookup = "/library/metadata/" + String.Join(",", missing);
+                var refreshed = await WithServer(server, url => FetchPlex(HttpMethod.Get, new Uri(url, lookup),
+                    server.Token, job.Token, 8 * 1024 * 1024, 8), job.Token);
+                job.Token.ThrowIfCancellationRequested();
+                if (selectedServer != server.Id) return;
+                var updates = Metadata(refreshed, library).Where(valid).Where(row => missing.Contains(Str(row, "ratingKey")))
+                    .Select(row => ReconcileVideo(server.Id, library, row)).ToArray();
+                SendPlexProgress(server, library, id, updates);
+            }
+            catch (Exception) { /* Local positions and ordinary library browsing remain available. */ }
+            finally
+            {
+                if (videoProgressJob == job) videoProgressJob = null;
+                job.Dispose();
+            }
         }
 
         static readonly Regex ManifestAttribute = new Regex("(?:^|[:,])(?:URI|SERVER-URI|X-ASSET-URI|X-ASSET-LIST)=\"([^\"]+)\"");
@@ -690,7 +888,7 @@ namespace MusicRoom
             VideoResource resource;
             if (!Uri.TryCreate(value, UriKind.Absolute, out url) || url.GetLeftPart(UriPartial.Authority) != "https://media.musicroom.invalid" ||
                 !Regex.IsMatch(url.AbsolutePath, @"^/video/[a-f0-9]{32}\z") || url.Query.Length != 0 || url.Fragment.Length != 0 ||
-                !videoResources.TryGetValue(url.AbsolutePath.Substring(7), out resource) || !resource.Matroska)
+                !videoResources.TryGetValue(url.AbsolutePath.Substring(7), out resource) || !resource.NativeFile)
                 return null;
             return new UriBuilder(resource.Target) {
                 Query = "X-Plex-Token=" + Uri.EscapeDataString(resource.Server.Token)

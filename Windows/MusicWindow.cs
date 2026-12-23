@@ -25,6 +25,7 @@ namespace MusicRoom
         long pendingToolDriveRecording;
         int toolDriveEntry, presentedToolDriveEntry = -1;
         object toolDriveMotion;
+        Dictionary<string, object> toolDriveEqualizer;
         bool preparingToolDrive;
         bool closing;
         string updateAcknowledgment;
@@ -70,6 +71,12 @@ namespace MusicRoom
             Shown += async delegate { await StartWebView(); };
             FormClosing += (sender, args) =>
             {
+                if (args.CloseReason == CloseReason.UserClosing && nativeVideo != null && nativeVideo.IsFullscreen)
+                {
+                    args.Cancel = true;
+                    nativeVideo.ToggleFullscreen();
+                    return;
+                }
                 if (args.CloseReason == CloseReason.UserClosing && webVideo.Mode != VideoWindowMode.Inline)
                 {
                     args.Cancel = true;
@@ -86,16 +93,23 @@ namespace MusicRoom
                 closing = true;
                 if (toolDrive != null) toolDrive.Close();
                 if (nativeVideo != null) nativeVideo.EndPlayback();
+                if (streamPanel != null) streamPanel.Dispose();
                 if (checkUpdate != null) checkUpdate.Cancel();
                 media.Dispose();
             };
             FormClosed += delegate { if (dockIcon != null) dockIcon.Dispose(); };
         }
 
-        void SetWebVideoMode(VideoWindowMode mode)
+        static double WebVideoAspect(Dictionary<string, object> request)
+        {
+            long width = WindowsMediaService.Num(request, "width"), height = WindowsMediaService.Num(request, "height");
+            return width > 0 && height > 0 ? (double)width / height : 0;
+        }
+
+        void SetWebVideoMode(VideoWindowMode mode, double aspect = 0)
         {
             if (closing || floatingPlayer || nativeVideo != null) return;
-            webVideo.SetMode(mode);
+            webVideo.SetMode(mode, aspect);
             FitLibraryWebView();
             Emit("plexVideoDisplay", mode.ToString().ToLowerInvariant());
         }
@@ -172,6 +186,7 @@ namespace MusicRoom
             oledTheme = oled;
             BackColor = view.DefaultBackgroundColor = oled ? Color.Black : Color.FromArgb(19, 19, 23);
             if (nativeVideo != null && !nativeVideo.IsDisposed) nativeVideo.SetOLED(oled);
+            if (streamPanel != null && !streamPanel.IsDisposed) streamPanel.SetOLED(oled);
         }
 
         void OpenNativeVideo(Dictionary<string, object> request)
@@ -191,11 +206,11 @@ namespace MusicRoom
                 bool versions = Object.Equals(request.ContainsKey("versions") ? request["versions"] : null, true);
                 bool automaticSubtitles = WindowsMediaService.Str(request, "subtitles") == "automatic";
                 nativeVideo = new NativeVideoWindow(url, title, resume, advance, versions, automaticSubtitles, (result, seconds) => {
-                    if (result != "progress" && (result != "ended" || advance)) nativeVideo = null;
+                    if (result != "progress" && result != "paused" && (result != "ended" || advance)) nativeVideo = null;
                     Emit("plexNativeVideo", new { id, result, seconds });
                 });
                 nativeVideo.SetOLED(oledTheme);
-                nativeVideo.Show(this);
+                nativeVideo.PlayIn(this, value => Emit("plexNativeFloating", value));
             }
             catch (Exception)
             {
@@ -230,13 +245,16 @@ namespace MusicRoom
                 else if (action == "dragFloatingPlayer")
                     BeginInvoke(new Action(() => { if (!closing && floatingPlayer) DragFloatingPlayer(); }));
                 else if (action == "updateApp") await UpdateApp();
+                else if (action == "iStreamPanel") UpdateStreamPanel(request);
                 else if (action == "toolDrivePanel") UpdateToolDrivePanel(request);
                 else if (action == "refreshToolDrivePlex") {
                     if (toolDrive != null) toolDrive.RefreshPlex();
                 }
                 else if (action == "toolDriveTransport") {
-                    if (toolDrive != null && !toolDrive.IsDisposed) toolDrive.TransportAction(
-                        WindowsMediaService.Map(request["command"]));
+                    var command = WindowsMediaService.Map(request["command"]);
+                    // Settings load before the archive WebView is created. Only replay EQ, never transport commands.
+                    if (WindowsMediaService.Str(command, "action") == "eq") toolDriveEqualizer = command;
+                    if (toolDrive != null && !toolDrive.IsDisposed) toolDrive.TransportAction(command);
                 }
                 else if (action == "openToolDriveRecording")
                 {
@@ -256,8 +274,13 @@ namespace MusicRoom
                     {
                         var display = mode == "fullscreen" ? VideoWindowMode.Fullscreen :
                             mode == "floating" ? VideoWindowMode.Floating : VideoWindowMode.Inline;
-                        BeginInvoke(new Action(() => SetWebVideoMode(display)));
+                        double aspect = WebVideoAspect(request);
+                        BeginInvoke(new Action(() => SetWebVideoMode(display, aspect)));
                     }
+                }
+                else if (action == "videoPipSize" && !closing && nativeVideo == null)
+                {
+                    webVideo.UpdateFloatingSize(WebVideoAspect(request));
                 }
                 else if (action == "videoNative")
                 {
@@ -268,7 +291,7 @@ namespace MusicRoom
                 {
                     if (action == "videoClose" && webVideo.Mode != VideoWindowMode.Inline)
                         SetWebVideoMode(VideoWindowMode.Inline);
-                    if (nativeVideo != null) nativeVideo.EndPlayback();
+                    if (nativeVideo != null && (action == "videoPlay" || !nativeVideo.IsStream)) nativeVideo.EndPlayback();
                     await media.Handle(request);
                 }
                 else await media.Handle(request);
@@ -279,8 +302,9 @@ namespace MusicRoom
 
         void OpenOfflineVideo(string id, string title)
         {
+            if (nativeVideo != null) nativeVideo.EndPlayback();
             var uri = media.OfflineVideo(id);
-            if (uri == null || nativeVideo != null) return;
+            if (uri == null) return;
             try
             {
                 bool finished = false;
@@ -291,28 +315,39 @@ namespace MusicRoom
                             finished = true;
                             media.RememberOfflinePosition(id, 0, true);
                         }
-                        else if (result == "progress")
+                        else if (result == "progress" || result == "paused")
                         {
                             finished = false;
-                            media.RememberOfflinePosition(id, seconds, false);
+                            media.RememberOfflinePosition(id, seconds, false, result == "paused" ? "paused" : "playing");
                         }
                         else
                         {
                             if (!finished && result != "failed" && seconds >= 5)
-                                media.RememberOfflinePosition(id, seconds, false);
+                                media.RememberOfflinePosition(id, seconds, false, "stopped");
                             nativeVideo = null;
                             media.RefreshOffline();
                         }
                         if (result == "failed") Emit("offlineError", "This download could not be opened.");
                     });
                 nativeVideo.SetOLED(oledTheme);
-                nativeVideo.Show(this);
+                nativeVideo.PlayIn(this, null);
             }
             catch (Exception)
             {
                 if (nativeVideo != null) { nativeVideo.Dispose(); nativeVideo = null; }
                 Emit("offlineError", "This download could not be opened.");
             }
+        }
+
+        Rectangle PanelBounds(Dictionary<string, object> request)
+        {
+            int left = (int)Math.Max(0, Math.Min(10000, WindowsMediaService.Num(request, "left")));
+            int top = (int)Math.Max(0, Math.Min(10000, WindowsMediaService.Num(request, "top")));
+            int width = (int)Math.Max(0, Math.Min(10000 - left, WindowsMediaService.Num(request, "width")));
+            int height = (int)Math.Max(0, Math.Min(10000 - top, WindowsMediaService.Num(request, "height")));
+            if (width == 0 || height == 0) return Rectangle.Empty;
+            return new Rectangle(view.Left + view.Width * left / 10000,
+                view.Top + view.Height * top / 10000, view.Width * width / 10000, view.Height * height / 10000);
         }
 
         void UpdateToolDrivePanel(Dictionary<string, object> request)
@@ -329,13 +364,9 @@ namespace MusicRoom
                 }
                 return;
             }
-            int left = (int)Math.Max(0, Math.Min(10000, WindowsMediaService.Num(request, "left")));
-            int top = (int)Math.Max(0, Math.Min(10000, WindowsMediaService.Num(request, "top")));
-            int width = (int)Math.Max(0, Math.Min(10000 - left, WindowsMediaService.Num(request, "width")));
-            int height = (int)Math.Max(0, Math.Min(10000 - top, WindowsMediaService.Num(request, "height")));
-            if (width == 0 || height == 0) return;
-            toolDriveBounds = new Rectangle(view.Left + view.Width * left / 10000,
-                view.Top + view.Height * top / 10000, view.Width * width / 10000, view.Height * height / 10000);
+            var bounds = PanelBounds(request);
+            if (bounds.IsEmpty) return;
+            toolDriveBounds = bounds;
             toolDriveEntry = (int)WindowsMediaService.Num(request, "entry");
             request.TryGetValue("motion", out toolDriveMotion);
 
@@ -348,6 +379,7 @@ namespace MusicRoom
                 toolDrive.TransportChanged = state => Emit("toolDriveTransport", state);
                 toolDrive.VisualizerChanged = levels => Emit("toolDriveVisualizer", levels);
                 toolDrive.PageReady = () => {
+                    if (toolDriveEqualizer != null) toolDrive.TransportAction(toolDriveEqualizer);
                     if (toolDriveBounds.HasValue) PresentToolDrive();
                     else toolDrive.Hide();
                 };
@@ -388,7 +420,8 @@ namespace MusicRoom
             }
             if (closing || !toolDriveBounds.HasValue || toolDrive.IsDisposed) return;
             toolDrive.Bounds = toolDriveBounds.Value;
-            toolDrive.BringToFront();
+            if (nativeVideo == null || nativeVideo.IsFloating) toolDrive.BringToFront();
+            else nativeVideo.BringToFront();
             toolDrive.Show();
             if (pendingToolDriveRecording > 0)
             {

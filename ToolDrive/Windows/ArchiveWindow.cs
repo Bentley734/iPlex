@@ -176,7 +176,11 @@ namespace ToolDriveOffline
                             const string marker = "<!--windows-initial-->";
                             if (!html.Contains(marker)) throw new InvalidDataException("The Windows catalog page is incomplete.");
                             string initialJson = CatalogUpdater.Serializer().Serialize(initial).Replace("<", "\\u003c").Replace(">", "\\u003e").Replace("\u2028", "\\u2028").Replace("\u2029", "\\u2029");
-                            bytes = System.Text.Encoding.UTF8.GetBytes(html.Replace(marker, "<script>window.toolWindowsInitial=" + initialJson + ";</script>"));
+                            // Inline the Windows-only shelf alongside the bootstrap under the archive's existing CSP.
+                            var style = System.Text.Encoding.UTF8.GetString(assets["/continue-listening.css"]);
+                            var script = System.Text.Encoding.UTF8.GetString(assets["/continue-listening.js"]);
+                            bytes = System.Text.Encoding.UTF8.GetBytes(html.Replace(marker,
+                                "<style>" + style + "</style><script>window.toolWindowsInitial=" + initialJson + ";\n" + script + "</script>"));
                         }
                         e.Response = view.CoreWebView2.Environment.CreateWebResourceResponse(method == "HEAD" ? null : new MemoryStream(bytes, false), 200, "OK", "Content-Type: " + mime + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
                         return;

@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Threading;
@@ -47,8 +46,7 @@ namespace ToolDriveOffline
 
         private static bool NeedsDecoder(MediaTrack track)
         {
-            return track.mime == "audio/aiff" || track.mime == "audio/x-caf" ||
-                track.mime == "audio/alac" || (track.mime == "audio/mp4" && !track.directMp4);
+            return track.forceDecode || MusicRoom.PlaybackAudioDecoder.NeedsDecoder(track.mime, track.directMp4);
         }
 
         private Task<MediaTrack> PrepareLosslessTrack(string id, MediaTrack track)
@@ -100,43 +98,15 @@ namespace ToolDriveOffline
                         }
                     }
                 }
-                var output = Path.Combine(job.Folder, "playback.wav");
-                if (GetLosslessDecoder == null) throw Problem("The lossless audio decoder is unavailable.");
-                int status = DecodeFile(GetLosslessDecoder(), input, output, token);
-                if (status == 3) return new MediaTrack { localPath = input, mime = "audio/mp4" };
-                if (status != 0 || !RealFile(output))
+                var output = MusicRoom.PlaybackAudioDecoder.Prepare(GetLosslessDecoder, track.mime, track.forceDecode, input, job.Folder, token);
+                if (output == input) return new MediaTrack { localPath = input, mime = "audio/mp4" };
+                if (!RealFile(output))
                     throw Problem("This audio track could not be decoded.");
                 if (track.localPath == null) File.Delete(input);
                 return new MediaTrack { localPath = output, mime = "audio/wav" };
             } catch {
                 Clean(job.Folder);
                 throw;
-            }
-        }
-
-        internal static int DecodeFile(string decoder, string input, string output, CancellationToken token)
-        {
-            // All three are absolute filesystem paths generated or selected by the host.
-            // Windows filenames cannot contain a quote, and none is a directory.
-            if (input.IndexOf('"') >= 0 || output.IndexOf('"') >= 0) throw new ArgumentException("Invalid audio path.");
-            var start = new ProcessStartInfo {
-                FileName = decoder, Arguments = "\"" + input + "\" \"" + output + "\"",
-                UseShellExecute = false, CreateNoWindow = true
-            };
-            token.ThrowIfCancellationRequested();
-            using (var process = Process.Start(start))
-            using (token.Register(() => {
-                try { if (!process.HasExited) process.Kill(); }
-                catch (InvalidOperationException) {}
-                catch (System.ComponentModel.Win32Exception) {}
-            })) {
-                if (!process.WaitForExit(15 * 60 * 1000)) {
-                    try { process.Kill(); } catch (InvalidOperationException) {}
-                    process.WaitForExit();
-                    throw new TimeoutException("Lossless audio conversion timed out.");
-                }
-                token.ThrowIfCancellationRequested();
-                return process.ExitCode;
             }
         }
     }

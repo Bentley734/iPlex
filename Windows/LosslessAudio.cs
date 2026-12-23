@@ -47,8 +47,7 @@ namespace MusicRoom
 
         private static bool NeedsDecoder(MediaTrack track)
         {
-            return track.mime == "audio/aiff" || track.mime == "audio/x-caf" ||
-                track.mime == "audio/alac" || (track.mime == "audio/mp4" && !track.directMp4);
+            return track.forceDecode || PlaybackAudioDecoder.NeedsDecoder(track.mime, track.directMp4);
         }
 
         private Task<MediaTrack> PrepareLosslessTrack(string id, MediaTrack track)
@@ -100,11 +99,9 @@ namespace MusicRoom
                         }
                     }
                 }
-                var output = Path.Combine(job.Folder, "playback.wav");
-                if (GetLosslessDecoder == null) throw Problem("The lossless audio decoder is unavailable.");
-                int status = DecodeFile(GetLosslessDecoder(), input, output, token);
-                if (status == 3) return new MediaTrack { localPath = input, mime = "audio/mp4" };
-                if (status != 0 || !RealFile(output))
+                var output = PlaybackAudioDecoder.Prepare(GetLosslessDecoder, track.mime, track.forceDecode, input, job.Folder, token);
+                if (output == input) return new MediaTrack { localPath = input, mime = "audio/mp4" };
+                if (!RealFile(output))
                     throw Problem("This audio track could not be decoded.");
                 if (track.localPath == null) File.Delete(input);
                 return new MediaTrack { localPath = output, mime = "audio/wav" };
@@ -113,8 +110,36 @@ namespace MusicRoom
                 throw;
             }
         }
+    }
 
-        internal static int DecodeFile(string decoder, string input, string output, CancellationToken token)
+    // Both the music library and the embedded Tool Drive player use this path.
+    internal static class PlaybackAudioDecoder
+    {
+        internal static bool NeedsDecoder(string mime, bool directMp4)
+        {
+            return NativeAudioCodec.NeedsDecoder(mime) || mime == "audio/aiff" || mime == "audio/x-caf" ||
+                mime == "audio/alac" || (mime == "audio/mp4" && !directMp4);
+        }
+
+        internal static string Prepare(Func<string> legacyDecoder, string mime, bool forceDecode,
+                                       string input, string folder, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!forceDecode && !NativeAudioCodec.NeedsDecoder(mime) && legacyDecoder != null)
+            {
+                // The existing helper can also identify a directly playable MP4.
+                var wave = Path.Combine(folder, "playback.wav");
+                int status = DecodeFile(legacyDecoder(), input, wave, token);
+                if (status == 3) return input;
+                if (status == 0 && File.Exists(wave) && new FileInfo(wave).Length > 44) return wave;
+            }
+            // A failed conversion may have left a partial file in this private cache.
+            var output = Path.Combine(folder, "decoded.wav");
+            NativeAudioCodec.DecodeFile(input, output, token);
+            return output;
+        }
+
+        private static int DecodeFile(string decoder, string input, string output, CancellationToken token)
         {
             // All three are absolute filesystem paths generated or selected by the host.
             // Windows filenames cannot contain a quote, and none is a directory.

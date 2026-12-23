@@ -26,7 +26,9 @@ To connect your Plex account, choose **Connect Plex** in iPlex. Go to [plex.tv/l
 - **iOS and tvOS** — Run `./fetch-video-dependencies.sh apple`, then open `MusicRoom.xcodeproj` in Xcode and select the `MusicRoom-iOS` or `MusicRoom-tvOS` scheme. Configure signing for your device. The checked-in project can be regenerated from `project.yml` with XcodeGen.
 - **Windows** — On macOS, run `./fetch-video-dependencies.sh windows` and `python3 Windows/build.py --help`. The build takes a C# compiler, .NET Framework 4.8 reference assemblies, the [WebView2 SDK 1.0.3537.50](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3537.50), and the decoder binaries built with `Windows/Codecs/build-decoders.sh`. Build dependencies and license details for the decoders are in [Windows/Codecs/ThirdParty.txt](Windows/Codecs/ThirdParty.txt).
 
-On Windows, use Windows PowerShell 5.1 with Python 3 on PATH to rebuild the current source with the unchanged playback runtimes from the official v0.1.57 Windows download:
+See [Windows playback and appearance](Windows/Playback.md) for Plex sync, local listening history, player shortcuts, PiP, wallpapers and test instructions.
+
+On Windows, use Windows PowerShell 5.1 with Python 3 on PATH. The build reuses the verified v0.1.57 playback runtimes and adds matching audio plugins from the checksum-pinned VideoLAN.LibVLC.Windows 3.0.24 package.
 
 ```powershell
 powershell.exe -NoProfile -File Windows\build-from-release.ps1 -UpstreamArchive "C:\path\to\v0.1.57\iPlex.Windows.zip"

@@ -39,13 +39,8 @@ namespace ToolDriveOffline
                 }
             }
         }
-        static readonly Dictionary<string, string> Types =
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
-                { ".mp3", "audio/mpeg" },  { ".flac", "audio/flac" }, { ".wav", "audio/wav" },
-                { ".wave", "audio/wav" },  { ".aiff", "audio/aiff" }, { ".aif", "audio/aiff" },
-                { ".aifc", "audio/aiff" }, { ".alac", "audio/alac" }, { ".aac", "audio/aac" },
-                { ".m4a", "audio/mp4" },   { ".mp4", "audio/mp4" },   { ".caf", "audio/x-caf" }
-            };
+        static readonly Dictionary<string, string> Types = MusicRoom.NativeAudioCodec.AudioTypes();
+        internal static bool IsAudioExtension(string extension) { return Types.ContainsKey(extension); }
         const long MaxRecordingSize = 8L * 1024 * 1024 * 1024;
         string LibraryRoot
         {
@@ -130,7 +125,7 @@ namespace ToolDriveOffline
                                                                 mime = Types[Path.GetExtension(t.file)],
                                                                 localPath = Path.Combine(folder, t.file) })
                              .ToList();
-            Queue(request, r.Title, "library", tracks, (int)Num(body, "trackIndex"));
+            Queue(request, r.Title, "library", tracks, (int)Num(body, "trackIndex"), new { r.showId, r.sourceId });
         }
         void DownloadState(long id, string status, double progress, string message, string title)
         {
@@ -168,9 +163,8 @@ namespace ToolDriveOffline
                 using (var picker =
                            new OpenFileDialog { Title = "Import original audio or a ZIP recording",
                                                 Multiselect = true,
-                                                Filter = "Audio recordings or " +
-                                                         "ZIP|*.mp3;*.flac;*.wav;*.wave;*.aif;*.aiff;*." +
-                                                         "aifc;*.alac;*.aac;*.m4a;*.mp4;*.caf;*.zip" })
+                                                Filter = "Audio recordings or ZIP|" +
+                                                         String.Join(";", Types.Keys.Select(ext => "*" + ext)) + ";*.zip" })
                 {
                     var owner = Form.ActiveForm;
                     if ((owner != null ? picker.ShowDialog(owner) : picker.ShowDialog()) == DialogResult.OK)
@@ -257,11 +251,35 @@ namespace ToolDriveOffline
         }
         static bool HasAudioHeader(string name)
         {
+            string ext = Path.GetExtension(name).ToLowerInvariant();
+            string mime;
+            if (!Types.TryGetValue(ext, out mime)) return false;
             byte[] bytes = new byte[4096];
             int n;
-            using (var fs = File.OpenRead(name)) n = fs.Read(bytes, 0, bytes.Length);
-            string sig = Encoding.ASCII.GetString(bytes, 0, Math.Min(n, 12)),
-                   ext = Path.GetExtension(name).ToLowerInvariant();
+            using (var fs = File.OpenRead(name))
+            {
+                if (MusicRoom.NativeAudioCodec.NeedsDecoder(mime))
+                {
+                    // Use the playback demuxer's signature probe, including tagged files.
+                    string format;
+                    try { format = MusicRoom.NativeAudioCodec.Format(fs); }
+                    catch (InvalidDataException) { return false; }
+                    switch (ext)
+                    {
+                    case ".wma": case ".asf": return format == "asf";
+                    case ".mka": case ".webm": return format == "matroska";
+                    case ".ogg": case ".oga": case ".opus": case ".spx": return format == "ogg";
+                    case ".mp2": case ".mpa": return format == "mp3";
+                    case ".ec3": return format == "eac3";
+                    case ".snd": return format == "au";
+                    case ".3gp": return format == "mov";
+                    case ".mpc": return format == "mpc" || format == "mpc8";
+                    default: return ext == "." + format;
+                    }
+                }
+                n = fs.Read(bytes, 0, bytes.Length);
+            }
+            string sig = Encoding.ASCII.GetString(bytes, 0, Math.Min(n, 12));
             if (ext == ".mp3")
             {
                 if (sig.StartsWith("ID3", StringComparison.Ordinal) && n >= 10)

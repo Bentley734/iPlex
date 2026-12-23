@@ -27,7 +27,7 @@ namespace ToolDriveOffline
         }
         sealed class PlexMatch
         {
-            public string Id, Title;
+            public string Id, Title, Date;
             public int Version;
             public List<MediaTrack> Tracks;
         }
@@ -45,6 +45,7 @@ namespace ToolDriveOffline
         string account = "", selectedServer = "", selectedSection = "", plexMessage = "", phase = "",
                clientID = "";
         bool searching, loadingSections;
+        string resumeScope = "";
         string TokenFile
         {
             get {
@@ -85,13 +86,25 @@ namespace ToolDriveOffline
             else if (clientID.Length == 0) clientID = Guid.NewGuid().ToString();
 
             string previousAccount = account;
+            resumeScope = "";
             account = "";
             if (File.Exists(TokenFile))
             {
                 try
                 {
+                    var protectedAccount = File.ReadAllBytes(TokenFile);
                     account = Encoding.UTF8.GetString(ProtectedData.Unprotect(
-                        File.ReadAllBytes(TokenFile), null, DataProtectionScope.CurrentUser));
+                        protectedAccount, null, DataProtectionScope.CurrentUser));
+                    // An opaque namespace per local sign-in and selected Tool Drive library.
+                    // The web view never receives Plex credentials or media links.
+                    var server = Pref("server");
+                    var library = Pref("toolDriveLibrary." + server);
+                    if (account.Length > 0 && server.Length > 0 && library.Length > 0)
+                    using (var hash = SHA256.Create())
+                    {
+                        var context = Encoding.UTF8.GetBytes(server + "\0" + library);
+                        resumeScope = BitConverter.ToString(hash.ComputeHash(protectedAccount.Concat(context).ToArray())).Replace("-", "");
+                    }
                 }
                 catch (CryptographicException)
                 {
@@ -126,7 +139,7 @@ namespace ToolDriveOffline
             Send("macPlexState", new {
                 status, message, searching, loadingLibraries = loadingSections, libraryMessage = "",
                 serverId = selectedServer, serverName = server != null ? server.Name : "",
-                libraryId = selectedSection,
+                libraryId = selectedSection, resumeScope,
                 servers =
                     servers.Values.OrderBy(s => s.Name)
                         .Select(s => new { id = s.Id, name = s.Name, selected = s.Id == selectedServer })
@@ -398,7 +411,7 @@ namespace ToolDriveOffline
                     yield return new Candidate {
                         album = albumId + "|" + folderPath, parentID = albumId, identity = id, version = matchedVersion,
                         disc = disc, evidence = evidence,
-                        track = new MediaTrack { number = track, title = title, mime = mime,
+                        track = new MediaTrack { number = track, title = title, mime = mime, resumeId = id,
                             durationSeconds = Num(row, "duration") > 0 ? (double?)Num(row, "duration") / 1000 : null,
                             remote = new Uri(baseUri, key), token = secret,
                             directMp4 = mime == "audio/mp4" && new[] { "aac", "mp3", "flac", "opus" }.Contains(codec) }
@@ -423,7 +436,7 @@ namespace ToolDriveOffline
                 throw Problem("Plex returned an incomplete or conflicting track list for this recording.");
             if (chosen.Any(c => c.track.mime == null))
                 throw Problem("This Plex recording contains an unsupported audio format.");
-            return new PlexMatch { Id = Guid.NewGuid().ToString("N"), Title = "TOOL " + date + " · v" + chosen[0].version,
+            return new PlexMatch { Id = Guid.NewGuid().ToString("N"), Date = date, Title = "TOOL " + date + " · v" + chosen[0].version,
                 Version = chosen[0].version, Tracks = chosen.OrderBy(c => c.disc).ThenBy(c => c.track.number)
                                                              .Select(c => c.track).ToList() };
         }
@@ -507,6 +520,8 @@ namespace ToolDriveOffline
                 searching = false;
                 loadingSections = false;
                 phase = "";
+                if (p.ContainsKey("position") && (resumeScope.Length == 0 || Str(p, "scope") != resumeScope))
+                    throw Problem("The Plex account or Tool Drive library has changed. Reopen the recording.");
                 if (action == "status")
                 {
                     if (account.Length > 0 && servers.Count == 0) await LoadServers(token);
@@ -514,10 +529,23 @@ namespace ToolDriveOffline
                 }
                 else if (action == "playMatch")
                 {
-                    var match = matches.FirstOrDefault(x => x.Id == Str(p, "matchId"));
+                    PlexMatch match;
+                    if (p.ContainsKey("position"))
+                    {
+                        // Search-result IDs are ephemeral. Resolve the original date/version again.
+                        var date = Str(p, "date");
+                        var version = Num(p, "version");
+                        if (!ValidDate(date) || version < 1 || version > 999)
+                            throw Problem("Search again to play this recording.");
+                        if (servers.Count == 0) await LoadServers(token);
+                        match = await FindPlex(date, (int)version, null, token);
+                        token.ThrowIfCancellationRequested();
+                    }
+                    else match = matches.FirstOrDefault(x => x.Id == Str(p, "matchId"));
                     if (match == null)
                         throw Problem("Search again to play this recording.");
-                    Queue(request, match.Title, "plex", match.Tracks, 0);
+                    Queue(request, match.Title, "plex", match.Tracks, 0,
+                          new { date = match.Date, version = match.Version, scope = resumeScope });
                 }
                 else if (action == "play" || action == "search")
                 {
@@ -583,7 +611,8 @@ namespace ToolDriveOffline
                     plexMessage = "Found the exact archive recording.";
                     PlexState();
                     if (action == "play")
-                        Queue(request, source.Title, "plex", match.Tracks, 0);
+                        Queue(request, source.Title, "plex", match.Tracks, 0,
+                              new { source.showId, source.sourceId, scope = resumeScope });
                 }
             }
             catch (OperationCanceledException)
