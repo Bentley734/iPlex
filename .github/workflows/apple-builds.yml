@@ -31,12 +31,12 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
-      - name: Ensure the tvOS Metal compiler is available
-        if: matrix.platform == 'tvOS'
+      - name: Ensure the Metal compiler is available
+        if: matrix.platform != 'macOS'
         run: |
-          if ! xcrun --sdk appletvos metal --version; then
+          if ! xcrun metal --version; then
             xcodebuild -downloadComponent MetalToolchain
-            xcrun --sdk appletvos metal --version
+            xcrun metal --version
           fi
       - name: Check out build tooling
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
