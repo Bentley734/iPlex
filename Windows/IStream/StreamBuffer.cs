@@ -18,6 +18,7 @@ namespace IStream.Windows
     {
         const int Block = 4 * 1024 * 1024;
         const long Reserve = 512L * 1024 * 1024;
+        static readonly HashSet<Task> active = new HashSet<Task>();
         readonly CancellationTokenSource lifetime = new CancellationTokenSource();
         readonly CancellationToken stop;
         readonly HttpClient client;
@@ -31,8 +32,10 @@ namespace IStream.Windows
         Task[] writers = new Task[0];
         Task server;
         long size;
-        int cursor, closed;
+        int cursor, closed, consecutiveFailures;
         bool[] claimed;
+        bool canSeek, priorityBusy;
+        internal volatile bool ReadFailed;
         TaskCompletionSource<bool>[] ready;
         string mime = "application/octet-stream";
         internal Uri Address { get; private set; }
@@ -52,6 +55,15 @@ namespace IStream.Windows
                 MaxConnectionsPerServer = 6 }) { Timeout = TimeSpan.FromSeconds(45) };
             client.DefaultRequestHeaders.UserAgent.ParseAdd("iStream/" + BuildInfo.Version);
             folder = Path.Combine(Path.GetTempPath(), "iPlex-" + Guid.NewGuid().ToString("N"));
+            lock (active) active.Add(Cleanup);
+        }
+
+        // The message loop is gone, so a pending Open must be able to cancel on a pool thread.
+        internal static void FinishCleanup()
+        {
+            Task[] pending;
+            lock (active) pending = active.ToArray();
+            Task.WaitAll(pending, TimeSpan.FromSeconds(3));
         }
 
         internal static async Task<StreamBuffer> Open(PlaybackSource source, double resume, CancellationToken cancel)
@@ -62,7 +74,7 @@ namespace IStream.Windows
             {
                 using (cancel.Register(cache.lifetime.Cancel))
                 {
-                    await Task.Run(() => cache.Prepare(resume), cancel);
+                    await Task.Run(() => cache.Prepare(resume), cancel).ConfigureAwait(false);
                     cancel.ThrowIfCancellationRequested();
                 }
                 if (cache.Address == null) return null;
@@ -141,6 +153,7 @@ namespace IStream.Windows
                     if (ranges)
                     {
                         CheckRange(response, 0);
+                        canSeek = true;
                         claimed[0] = true;
                         cursor = 1;
                         writers = new[] { Fill(), Fill() };
@@ -206,6 +219,7 @@ namespace IStream.Windows
                     left -= read;
                 }
             }
+            Interlocked.Exchange(ref consecutiveFailures, 0);
             ready[index].TrySetResult(true);
         }
 
@@ -235,24 +249,65 @@ namespace IStream.Windows
                     index = cursor++;
                     claimed[index] = true;
                 }
-                for (int attempt = 0; attempt < 3; attempt++)
+                await DownloadBlock(index);
+                if (Volatile.Read(ref consecutiveFailures) >= 3) return;
+            }
+        }
+
+        async Task DownloadBlock(int index)
+        {
+            if (ready[index].Task.IsCompleted) return;
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                try
                 {
-                    try
+                    using (var response = await Fetch(index))
                     {
-                        using (var response = await Fetch(index))
-                        {
-                            CheckRange(response, index);
-                            await WriteBlock(index, await response.Content.ReadAsStreamAsync(), null, 0);
-                        }
-                        break;
+                        CheckRange(response, index);
+                        await WriteBlock(index, await response.Content.ReadAsStreamAsync(), null, 0);
                     }
-                    catch (Exception)
+                    break;
+                }
+                catch (Exception)
+                {
+                    if (stop.IsCancellationRequested) return;
+                    if (attempt == 2)
                     {
-                        if (stop.IsCancellationRequested || attempt == 2) { ready[index].TrySetResult(false); break; }
+                        ready[index].TrySetResult(false);
+                        // An expired URL should not generate thousands of further requests.
+                        if (Interlocked.Increment(ref consecutiveFailures) >= 3)
+                            foreach (var part in ready) part.TrySetResult(false);
+                        return;
                     }
-                    await Task.Delay(300 * (attempt + 1));
+                }
+                await Task.Delay(300 * (attempt + 1));
+            }
+        }
+
+        // Allow one out-of-order read for an MP4 index or a seek even if both
+        // prefetch workers are waiting on slow ranges. Share in-flight requests.
+        async Task<bool> NeedBlock(int index)
+        {
+            bool urgent = false;
+            lock (gate)
+            {
+                if (canSeek && !claimed[index])
+                {
+                    cursor = index;
+                    if (!priorityBusy)
+                    {
+                        urgent = priorityBusy = claimed[index] = true;
+                    }
                 }
             }
+            if (urgent)
+            {
+                try { await DownloadBlock(index); }
+                finally { lock (gate) priorityBusy = false; }
+            }
+            if (await ready[index].Task) return true;
+            if (!stop.IsCancellationRequested) ReadFailed = true;
+            return false;
         }
 
         async Task Serve()
@@ -311,8 +366,14 @@ namespace IStream.Windows
                     string contentType = mime;
                     if (!main)
                     {
-                        if (playlist == null || (segment = await playlist.Segment(name)) == null)
-                        { await Headers(output, "404 Not Found"); return; }
+                        if (playlist == null || !playlist.Contains(name)) { await Headers(output, "404 Not Found"); return; }
+                        segment = await playlist.Segment(name);
+                        if (segment == null)
+                        {
+                            if (!stop.IsCancellationRequested) ReadFailed = true;
+                            await Headers(output, "502 Bad Gateway");
+                            return;
+                        }
                         length = new FileInfo(segment).Length;
                         contentType = name.EndsWith(".ts") ? "video/mp2t" : name.EndsWith(".aac") ? "audio/aac" :
                             name.EndsWith(".mp3") ? "audio/mpeg" : name.EndsWith(".m4a") ? "audio/mp4" : "video/mp4";
@@ -351,8 +412,7 @@ namespace IStream.Windows
                         string path = segment;
                         if (path == null)
                         {
-                            lock (gate) { if (!claimed[index]) cursor = index; }
-                            if (!await ready[index].Task) return;
+                            if (!await NeedBlock(index)) return;
                             path = BlockPath(index);
                         }
                         using (var file = File.OpenRead(path))
@@ -390,7 +450,11 @@ namespace IStream.Windows
                     cleaned.TrySetResult(true);
                 }
                 catch (Exception) { cleaned.TrySetResult(false); }
-                finally { lifetime.Dispose(); }
+                finally
+                {
+                    lock (active) active.Remove(Cleanup);
+                    lifetime.Dispose();
+                }
             });
         }
     }

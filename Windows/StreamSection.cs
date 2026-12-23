@@ -107,7 +107,11 @@ namespace MusicRoom
                     nativeVideo = null;
                     finished.TrySetResult(result != "failed");
                 });
-                if (buffer != null) nativeVideo.OnStopping = buffer.Dispose;
+                if (buffer != null)
+                {
+                    nativeVideo.OnStopping = buffer.Dispose;
+                    nativeVideo.BufferReadFailed = () => buffer.ReadFailed;
+                }
                 var referer = source.Url.IsFile || buffer != null ? null : StreamApp.Network.WebUri(source.Referer);
                 var spoken = source.Languages.Length == 1 ? source.Languages[0] : null;
                 nativeVideo.ConfigureStream(referer, StreamApp.AudioPreferences.TrackLanguage(language), spoken,

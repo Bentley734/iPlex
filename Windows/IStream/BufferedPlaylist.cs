@@ -242,6 +242,8 @@ namespace IStream.Windows
             return true;
         }
 
+        internal bool Contains(string name) { return paths.ContainsKey(name); }
+
         // Only the VLC-requested file and its immediate playback window jump the queue.
         // A seek shares any in-flight request rather than starting a second transfer.
         internal Task<string> Segment(string path)

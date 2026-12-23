@@ -57,6 +57,7 @@ namespace MusicRoom
         {
             Microsoft.Web.WebView2.Core.CoreWebView2Environment.SetLoaderDllFolderPath(loaderFolder);
             using (var window = new MusicWindow(updateAcknowledgment)) Application.Run(window);
+            IStream.Windows.StreamBuffer.FinishCleanup();
         }
 
         // Each version has its own immutable path so a running app and its updater can coexist.

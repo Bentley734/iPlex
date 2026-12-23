@@ -29,6 +29,7 @@ namespace IStream.Windows
                 .Select(i => new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
             internal readonly byte[] Video;
             internal volatile bool BadHeaders;
+            internal int FailedBlock = -1;
             internal int SegmentRequests;
 
             internal Origin(int length = 0)
@@ -97,6 +98,7 @@ namespace IStream.Windows
                         int index = offset / Block;
                         Requested.AddOrUpdate(index, 1, (_, times) => times + 1);
                         await Release[index].Task;
+                        if (index == FailedBlock) { status = "503 Service Unavailable"; count = 0; }
                     }
                     else if (name == "/show.m3u8")
                     {
@@ -188,8 +190,7 @@ namespace IStream.Windows
                         {
                             Check(response.StatusCode == HttpStatusCode.PartialContent &&
                                 response.Content.Headers.ContentRange.From == start, "Seek did not return 206");
-                            // Both origin readers are held at blocks 4 and 5. Release one for the seek.
-                            remote.Release[4].SetResult(true);
+                            // The seek must work while both prefetch readers are blocked.
                             await WaitFor(() => remote.Requested.ContainsKey(8), "The seek did not take priority");
                             Check(!remote.Requested.ContainsKey(6), "Unexpected sequential read before the seek");
                             remote.Release[8].SetResult(true);
@@ -258,6 +259,28 @@ namespace IStream.Windows
             }
         }
 
+        static async Task Interrupted(HttpClient player)
+        {
+            using (var remote = new Origin(5 * Block) { FailedBlock = 4 })
+            using (var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+            {
+                foreach (var release in remote.Release) release.TrySetResult(true);
+                var buffer = await StreamBuffer.Open(remote.Source("direct.mp4"), 0, deadline.Token);
+                Check(buffer != null && !buffer.ReadFailed, "Startup incorrectly failed on a future range");
+                try
+                {
+                    using (var request = new HttpRequestMessage(HttpMethod.Get, buffer.Address))
+                    {
+                        request.Headers.Range = new RangeHeaderValue(4 * Block, null);
+                        try { using (var response = await player.SendAsync(request)) { } }
+                        catch (HttpRequestException) { }
+                    }
+                    Check(remote.Requested[4] == 3 && buffer.ReadFailed, "Interrupted stream mistaken for completion");
+                }
+                finally { Close(buffer).GetAwaiter().GetResult(); }
+            }
+        }
+
         static void Main()
         {
             using (var player = new HttpClient(new HttpClientHandler { UseProxy = false, UseCookies = false })
@@ -265,6 +288,7 @@ namespace IStream.Windows
             {
                 RangePlayback(player).GetAwaiter().GetResult();
                 SequentialAndHls(player).GetAwaiter().GetResult();
+                Interrupted(player).GetAwaiter().GetResult();
                 Cancel().GetAwaiter().GetResult();
             }
             Console.WriteLine("Loopback range, startup, seek, sequential, HLS and disposal checks passed.");

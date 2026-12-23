@@ -300,6 +300,7 @@ namespace MusicRoom
         int lastAudioCount = -1, lastCaptionCount = -1;
         bool audioChosen, captionChosen;
         internal Action OnStopping { get; set; }
+        internal Func<bool> BufferReadFailed { get; set; }
         bool hostHidden;
         internal bool IsStream { get { return identifyLanguage != null; } }
         int lastVolume = 100;
@@ -518,7 +519,11 @@ namespace MusicRoom
             // Report a failed attempt so the caller can try the next version or Plex.
             hasVideo = hasVideo || vlc.VideoOutputs(player) > 0;
             ready = ready || state == 3 || state == 4;
-            if (state == 7 || (!hasVideo && (state == 6 || DateTime.UtcNow >= deadline ||
+            // A truncated local HTTP response can surface as Ended in VLC.
+            // Keep the last real bookmark instead of marking the movie watched.
+            bool interrupted = state == 6 && BufferReadFailed != null && BufferReadFailed() &&
+                (duration <= 0 || position + 1500 < duration);
+            if (interrupted || state == 7 || (!hasVideo && (state == 6 || DateTime.UtcNow >= deadline ||
                 (startAt < 5 && state == 3 && vlc.Time(player) > 5000))))
             {
                 result = "failed";
@@ -632,6 +637,7 @@ namespace MusicRoom
         {
             if (!controls.Timeline.Enabled || stopping) return;
             position = Math.Max(0, Math.Min(duration, value));
+            waitingForResume = false;
             reportSeek = true;
             vlc.Seek(player, position);
         }

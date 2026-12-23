@@ -161,7 +161,8 @@ namespace IStream.Windows
         protected override void OnVisibleChanged(EventArgs e)
         {
             // Returning to a title should not revive autoplay from a previous visit.
-            if (!Visible)
+            // Hiding the host for PiP keeps the current title and autoplay queue active.
+            if (!Visible && !(playing && buffering == null && Parent != null && !Parent.Visible))
             {
                 activation++;
                 if (buffering != null) buffering.Cancel();
