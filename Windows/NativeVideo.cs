@@ -227,7 +227,8 @@ namespace MusicRoom
                 string root = Path.Combine(parent, "VLC-" + hash);
                 if (Directory.Exists(root)) return root;
                 Directory.CreateDirectory(parent);
-                string temporary = root + "." + Guid.NewGuid().ToString("N");
+                // Keep staging paths short enough for .NET Framework on long Windows profiles.
+                string temporary = Path.Combine(parent, "vlc-stage-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(temporary);
                 try
                 {

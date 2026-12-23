@@ -62,7 +62,8 @@ namespace IStream.Windows
         static async Task<Title> CatalogChecks(Network network, Fixture web)
         {
             var catalog = new Catalog(network);
-            var series = new { id = "tt0001234", type = "series", name = "Test Show", videos = new[] {
+            var series = new { id = "tt0001234", type = "series", name = "Test Show",
+                year = 2024, original_title = "Original", tmdb_id = "123", videos = new[] {
                 new { id = "special", season = 0, episode = 1 }, new { id = "regular", season = 2, episode = 1 } } };
             web.Reply = request =>
             {
@@ -73,6 +74,7 @@ namespace IStream.Windows
             Check(results.Length == 1 && results[0].Name == series.name, "Invalid catalog entry was retained.");
             web.Reply = request => new { meta = series };
             var show = await catalog.Details(results[0], Token);
+            Check(show.OriginalTitle == "Original" && show.Year == "2024" && show.Tmdb == "123", "Missing alternate catalog fields.");
             Check(show.Episodes.Length == 2 && show.Episodes[0].Id == "regular", "Specials should follow regular episodes.");
 
             var anime = new AnimeCatalog(network);
@@ -134,6 +136,14 @@ namespace IStream.Windows
 
         static async Task LibraryChecks(Network network, Fixture web, string folder, LocalLibrary library, Title show)
         {
+            var legacyPath = Path.Combine(folder, "legacy");
+            Directory.CreateDirectory(legacyPath);
+            File.WriteAllText(Path.Combine(legacyPath, "library.json"),
+                new JavaScriptSerializer().Serialize(new { Language = "ja", PlexServer = "old", MovieLibrary = "7" }));
+            var legacy = new LocalLibrary(legacyPath);
+            legacy.Save();
+            Check(legacy.Values.Language == "ja" && !File.ReadAllText(Path.Combine(legacyPath, "library.json")).Contains("PlexServer"),
+                "Legacy independent connection options should be ignored while keeping preferences.");
             var episode = show.Episodes[0];
             library.Values.Watchlist.Add(show);
             library.Record(show, episode, 4.9, false);
@@ -193,7 +203,7 @@ namespace IStream.Windows
                 "Ambiguous episode was accepted.");
 
             var anime = new Title { Anime = true, Type = "series", Name = "Orbit Season 2", AnimeSearchTitle = "Kido 2nd Season", Year = "2026" };
-            var combined = new Title { Id = "30", Type = "series", Name = "Localized", OriginalTitle = "Kido", Year = "2023" };
+            var combined = new Title { Id = "30", Type = "series", Name = "Localized", OriginalTitle = "Kid\u014D", Year = "2023" };
             var premiere = new Episode { Id = "31", Season = 2, Number = 1, Year = "2026-01-03" };
             var selected = new Episode { Season = 1, Number = 3 };
             Check(PlexMatch.Queries(anime).Contains("Orbit") && PlexMatch.Queries(anime).Contains("Kido"), "Missing anime aliases.");
@@ -202,8 +212,12 @@ namespace IStream.Windows
             premiere.Year = "2025";
             Check(PlexMatch.EpisodeFor(anime, selected, combined, new[] { other, premiere, right }) == null, "Wrong anime season year.");
             Check(PlexMatch.EpisodeFor(anime, selected, combined, new[] { other }) == null, "Anime silently fell back to season one.");
+            right.Year = "2026";
+            Check(PlexMatch.EpisodeFor(anime, selected, combined, new[] { right }) == right, "Year-safe partial anime library failed.");
             var standalone = new Title { Id = "32", Type = "series", Name = anime.Name, Year = anime.Year };
             Check(PlexMatch.EpisodeFor(anime, selected, standalone, new[] { other }) == other, "Standalone season failed.");
+            Check(PlexMatch.EpisodeFor(anime, selected, standalone, new[] { other, right }) == right,
+                "Explicit season should win over a separate listing fallback.");
             anime.Type = "movie";
             Check(PlexMatch.Find(anime, new[] { combined, new Title { Id = "33", Type = "movie", Name = "Kido", Year = anime.Year } }) == null,
                 "A standalone anime movie lost part of its title.");

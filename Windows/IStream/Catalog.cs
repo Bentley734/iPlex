@@ -60,11 +60,15 @@ namespace IStream.Windows
         {
             string id = Network.Text(row, "id"), type = Network.Text(row, "type"), name = Network.Text(row, "name");
             if (String.IsNullOrEmpty(name) || String.IsNullOrEmpty(id) || (type != "movie" && type != "series")) return null;
+            var year = Network.Text(row, "releaseInfo");
+            var original = Network.Text(row, "originalTitle");
+            var tmdb = Network.Text(row, "moviedb_id");
             return new Title
             {
-                Id = id, Type = type, Name = name, OriginalTitle = Network.Text(row, "originalTitle"),
-                Year = Network.Text(row, "releaseInfo"), Summary = Network.Text(row, "description"),
-                Poster = Network.Text(row, "poster"), Tmdb = Network.Text(row, "moviedb_id"), Imdb = Network.Text(row, "imdb_id"),
+                Id = id, Type = type, Name = name, OriginalTitle = original.Length == 0 ? Network.Text(row, "original_title") : original,
+                Year = year.Length == 0 ? Network.Text(row, "year") : year, Summary = Network.Text(row, "description"),
+                Poster = Network.Text(row, "poster"), Tmdb = tmdb.Length == 0 ? Network.Text(row, "tmdb_id") : tmdb,
+                Imdb = Network.Text(row, "imdb_id"),
                 Episodes = Network.Rows(row, "videos").Where(item => Network.Number(item, "episode") > 0).Select(item => new Episode
                 {
                     Id = Network.Text(item, "id"), Name = Network.Text(item, "title"), Season = Network.Number(item, "season"), Number = Network.Number(item, "episode")

@@ -185,7 +185,9 @@ namespace IStream.Windows
 
         static string Normalize(string value)
         {
-            var text = value.Normalize(NormalizationForm.FormKC).ToLowerInvariant().Replace("&", " and ");
+            var text = value.Normalize(NormalizationForm.FormKD).ToLowerInvariant().Replace("&", " and ");
+            // Ignore accents in Latin transliterations, preserving distinctions such as voiced kana.
+            text = Regex.Replace(text, @"([a-z])\p{Mn}+", "$1");
             return Regex.Replace(text.Replace("'", "").Replace("’", ""), @"[^\p{L}\p{M}\p{Nd}]+", " ").Trim();
         }
 
@@ -215,7 +217,8 @@ namespace IStream.Windows
         {
             var imdb = Imdb(wanted);
             bool hasImdb = imdb != null && Imdb(item) != null;
-            bool hasTmdb = !String.IsNullOrEmpty(wanted.Tmdb) && !String.IsNullOrEmpty(item.Tmdb);
+            bool hasTmdb = Regex.IsMatch(wanted.Tmdb ?? "", @"\A[1-9][0-9]*\z") &&
+                Regex.IsMatch(item.Tmdb ?? "", @"\A[1-9][0-9]*\z");
             if ((hasImdb && imdb != Imdb(item)) || (hasTmdb && wanted.Tmdb != item.Tmdb)) return -1;
             return hasImdb || hasTmdb ? 1 : 0;
         }
@@ -247,15 +250,19 @@ namespace IStream.Windows
                 if (onServer != 0 && onServer != marker) return null;
                 // A separately cataloged season can have its own season 1. A combined series must use the explicit number.
                 bool separate = onServer == marker && Year(wanted.Year) != 0 && Year(wanted.Year) == Year(matched.Year);
-                season = separate ? selected.Season : marker;
+                season = separate && !episodes.Any(item => item.Season == marker) ? selected.Season : marker;
             }
             var rows = episodes.Where(item => item.Season == season).ToArray();
             if (marker > 0 && Identity(wanted, matched) == 0)
             {
                 // Never use a remake or a different year's season just because its show name matches.
-                var first = rows.FirstOrDefault(item => item.Number == 1);
-                var year = first == null ? 0 : Year(first.Year);
-                if ((year == 0 ? Year(matched.Year) : year) != Year(wanted.Year)) return null;
+                var premiereYears = rows.Where(item => item.Number == 1).Select(item => Year(item.Year))
+                    .Where(year => year != 0).Distinct().ToArray();
+                if (premiereYears.Length > 1) return null;
+                int release = premiereYears.FirstOrDefault();
+                if (release == 0) release = rows.Where(item => item.Number == selected.Number)
+                    .Select(item => Year(item.Year)).FirstOrDefault(year => year != 0);
+                if ((release == 0 ? Year(matched.Year) : release) != Year(wanted.Year)) return null;
             }
             var results = rows.Where(item => item.Number == selected.Number).GroupBy(item => item.Id).ToArray();
             return results.Length == 1 ? results[0].First() : null;
