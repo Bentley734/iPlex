@@ -23,7 +23,7 @@ foreach ($name in "Desktop.VLC-$Architecture.zip", "Desktop.AudioCodec-$Architec
     } finally { $stream.Dispose() }
     $arguments += "/resource:$path,$name"
 }
-foreach ($file in 'NativeVideo.cs','VideoWindowPresentation.cs','VideoTransport.cs','NativeAudioCodec.cs') {
+foreach ($file in 'NativeVideo.cs','VideoWindowPresentation.cs','VideoTransport.cs','VideoPipGesture.cs','NativeAudioCodec.cs') {
     $arguments += Join-Path $root "Windows\$file"
 }
 $arguments += Join-Path $PSScriptRoot 'CodecChecks.cs'
