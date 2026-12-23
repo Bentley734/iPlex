@@ -1,5 +1,6 @@
 import SwiftUI
 #if os(macOS)
+import AppKit
 import VLCKit
 #elseif os(iOS)
 import MobileVLCKit
@@ -94,14 +95,22 @@ struct NativeVideoPlayer: View {
             controlsVisible = false
         }
         .task(id: url) { await play() }
-        .onDisappear {
-            if ready {
-                if let playbackState, !ended { playbackState(current, .stopped) }
-                else { progress(current, ended) }
-            }
-            player.stop()
-            player.media = nil
+        #if os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            stopPlayback()
         }
+        #endif
+        .onDisappear(perform: stopPlayback)
+    }
+
+    private func stopPlayback() {
+        guard player.media != nil else { return }
+        if ready && !ended {
+            if let playbackState { playbackState(current, .stopped) }
+            else { progress(current, false) }
+        }
+        player.stop()
+        player.media = nil
     }
 
     private func revealControls() {
@@ -192,10 +201,15 @@ struct NativeVideoPlayer: View {
             switch player.state {
             case .playing, .paused: ready = true
             case .ended:
-                if !ended { progress(current, true) }
-                ended = true
+                if !ended {
+                    ended = true
+                    #if os(macOS)
+                    presentation?.returnInline()
+                    #endif
+                    progress(current, true)
+                }
             case .error:
-                if let fallback { fallback(current) } else { onFailure?() }
+                playbackFailed()
                 return
             default: break
             }
@@ -216,12 +230,19 @@ struct NativeVideoPlayer: View {
                 progress(current, false)
             }
             if !ready && ContinuousClock.now - start > .seconds(30) {
-                if let fallback { fallback(current) } else { onFailure?() }
+                playbackFailed()
                 return
             }
             do { try await Task.sleep(for: .milliseconds(250)) }
             catch { return }
         }
+    }
+
+    private func playbackFailed() {
+        #if os(macOS)
+        presentation?.returnInline()
+        #endif
+        if let fallback { fallback(current) } else { onFailure?() }
     }
 
     private func toggle() {

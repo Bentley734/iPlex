@@ -13,7 +13,8 @@ final class MacVideoPresentation: NSObject, NSWindowDelegate {
     private var mode: Mode?
     private var floatingFrame: NSRect?
     private weak var hiddenOwner: NSWindow?
-    private weak var hiddenSheet: NSWindow?
+    private var itemEnded: NSObjectProtocol?
+    private var terminating = false
     private var returnToFullscreen = false
     private var videoAspect: CGFloat = 16.0 / 9.0
 
@@ -31,7 +32,8 @@ final class MacVideoPresentation: NSObject, NSWindowDelegate {
         let chrome = window.frame.height - window.contentRect(forFrameRect: window.frame).height
         let maxWidth = max(1, area.width - 24)
         let maxHeight = max(1, area.height - chrome - 24)
-        let width = min(preferred?.width ?? 540, maxWidth, maxHeight * videoAspect)
+        let defaultWidth = min(540, max(260, 420 * videoAspect))
+        let width = min(preferred?.width ?? defaultWidth, maxWidth, maxHeight * videoAspect)
         let size = NSSize(width: width, height: width / videoAspect)
         var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
         frame.origin.x = max(area.minX, min(area.maxX - frame.width, (preferred?.maxX ?? area.maxX - 24) - frame.width))
@@ -39,6 +41,7 @@ final class MacVideoPresentation: NSObject, NSWindowDelegate {
         window.contentAspectRatio = size
         window.setFrame(frame, display: true)
     }
+
     private var keepOnTop = true
     private var togglePlayback: (() -> Void)?
 
@@ -57,29 +60,25 @@ final class MacVideoPresentation: NSObject, NSWindowDelegate {
         video = nil
         self.inline = nil
         togglePlayback = nil
+        // A fallback, failed stream or dismissed sheet can dismantle the surface before its parent disappears.
+        returnInline()
     }
 
     func show(_ requested: Mode, title: String) {
-        guard let inline, video != nil else { return }
+        guard !terminating, let inline, let host = inline.window, video != nil else { return }
         if mode == requested, let window {
             window.makeKeyAndOrderFront(nil)
             return
         }
-        let screen = window?.screen ?? inline.window?.screen ?? NSScreen.main
+        let screen = window?.screen ?? host.screen ?? NSScreen.main
         guard let screen else { return }
         let fromFullscreen = mode == .fullscreen
         returnToFullscreen = false
         window?.close()
         returnToFullscreen = requested == .floating && fromFullscreen
         let workArea = screen.visibleFrame
-        let size = NSSize(width: min(540, workArea.width), height: min(330, workArea.height))
-        let initial = NSRect(x: workArea.maxX - size.width - 24, y: workArea.maxY - size.height - 24,
-                             width: size.width, height: size.height)
-        let frame = requested == .fullscreen ? screen.frame :
-            floatingFrame.flatMap { workArea.contains($0) ? $0 : nil } ?? initial
         let style: NSWindow.StyleMask = requested == .fullscreen ? .borderless : [.borderless, .resizable]
-        let window = VideoPresentationWindow(contentRect: .zero, styleMask: style, backing: .buffered, defer: false)
-        window.setFrame(frame, display: false)
+        let window = VideoPresentationWindow(contentRect: screen.frame, styleMask: style, backing: .buffered, defer: false)
         window.title = title
         window.backgroundColor = .black
         window.isReleasedWhenClosed = false
@@ -89,7 +88,7 @@ final class MacVideoPresentation: NSObject, NSWindowDelegate {
         window.collectionBehavior = requested == .floating ? [.canJoinAllSpaces, .fullScreenAuxiliary] : [.moveToActiveSpace, .fullScreenAuxiliary]
         window.level = requested == .fullscreen ? .init(rawValue: NSWindow.Level.mainMenu.rawValue + 1) :
             keepOnTop ? .floating : .normal
-        window.minSize = NSSize(width: 260, height: 165)
+        window.minSize = NSSize(width: 260, height: 100)
         window.togglePlayback = { [weak self] in self?.togglePlayback?() }
 
         let root = NSView()
@@ -125,25 +124,56 @@ final class MacVideoPresentation: NSObject, NSWindowDelegate {
         ])
         window.configureControls(controls)
         if requested == .floating { fit(window, in: workArea, preferred: floatingFrame) }
+        else { window.setFrame(screen.frame, display: false) }
         self.window = window
         mode = requested
         mount(in: surface)
-        if requested == .floating, let host = inline.window {
-            // Hide only this presentation's original window, never unrelated app windows.
-            let owner = host.sheetParent ?? host
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(applicationWillTerminate(_:)),
+                           name: NSApplication.willTerminateNotification, object: NSApp)
+        if let item = (video as? AVPlayerView)?.player?.currentItem {
+            itemEnded = center.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) {
+                [weak self, weak item] _ in
+                Task { @MainActor in
+                    guard let self, let item, (self.video as? AVPlayerView)?.player?.currentItem === item else { return }
+                    self.returnInline()
+                }
+            }
+        }
+        // Keep a visible window throughout the transition. Only the owning sheet chain is hidden.
+        window.makeKeyAndOrderFront(nil)
+        if requested == .floating {
+            var owner = host
+            while let parent = owner.sheetParent { owner = parent }
             if owner.isVisible {
                 hiddenOwner = owner
-                if owner !== host { hiddenSheet = host }
+                center.addObserver(self, selector: #selector(ownerWillClose(_:)),
+                                   name: NSWindow.willCloseNotification, object: owner)
                 owner.orderOut(nil)
             }
         }
-        window.makeKeyAndOrderFront(nil)
     }
 
-    func end() {
+    @objc private func applicationWillTerminate(_ notification: Notification) {
+        terminating = true
+        hiddenOwner = nil
+        end()
+    }
+
+    @objc private func ownerWillClose(_ notification: Notification) {
+        hiddenOwner = nil
+        end()
+    }
+
+    // Completion and errors need the sheet's status, Up Next and fallback controls.
+    func returnInline() {
         returnToFullscreen = false
         window?.close()
         restoreOwner()
+    }
+
+    func end() {
+        returnInline()
         video?.removeFromSuperview()
         video = nil
         inline = nil
@@ -154,22 +184,36 @@ final class MacVideoPresentation: NSObject, NSWindowDelegate {
         guard let closing = notification.object as? VideoPresentationWindow, closing === window else { return }
         if mode == .floating { floatingFrame = closing.frame }
         closing.stopTrackingControls()
+        closing.togglePlayback = nil
+        NotificationCenter.default.removeObserver(self, name: NSApplication.willTerminateNotification, object: NSApp)
+        NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: hiddenOwner)
+        if let itemEnded {
+            NotificationCenter.default.removeObserver(itemEnded)
+            self.itemEnded = nil
+        }
         mode = nil
         window = nil
-        if let inline { mount(in: inline) }
+        if !terminating, let inline { mount(in: inline) }
         restoreOwner()
-        if returnToFullscreen {
-            returnToFullscreen = false
-            show(.fullscreen, title: closing.title)
+        if returnToFullscreen && !terminating {
+            let title = closing.title
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.returnToFullscreen, self.window == nil else { return }
+                self.show(.fullscreen, title: title)
+            }
         }
     }
 
     private func restoreOwner() {
-        guard let owner = hiddenOwner else { return }
+        guard let owner = hiddenOwner, !terminating else { return }
         hiddenOwner = nil
-        owner.makeKeyAndOrderFront(nil)
-        if let sheet = hiddenSheet, sheet.sheetParent === owner { sheet.makeKeyAndOrderFront(nil) }
-        hiddenSheet = nil
+        // Do not revive a dismissed sheet or end an active SwiftUI sheet session.
+        var target = owner
+        while let sheet = target.attachedSheet {
+            target.orderFront(nil)
+            target = sheet
+        }
+        target.makeKeyAndOrderFront(nil)
     }
 
     private func mount(in destination: NSView) {
@@ -196,40 +240,45 @@ final class MacVideoPresentation: NSObject, NSWindowDelegate {
 
 private final class VideoPresentationWindow: NSWindow {
     var togglePlayback: (() -> Void)?
-    private weak var fullscreenExit: NSView?
-    private var hideExit: Task<Void, Never>?
+    private weak var overlayControls: NSView?
+    private var hideControls: Task<Void, Never>?
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 
     func configureControls(_ button: NSView) {
-        fullscreenExit = button
+        overlayControls = button
         acceptsMouseMovedEvents = true
-        revealFullscreenExit()
+        revealControls()
     }
 
     func stopTrackingControls() {
-        hideExit?.cancel()
-        hideExit = nil
-        fullscreenExit = nil
+        hideControls?.cancel()
+        hideControls = nil
+        overlayControls = nil
     }
 
-    private func revealFullscreenExit() {
-        guard let button = fullscreenExit else { return }
+    private func revealControls() {
+        guard let button = overlayControls else { return }
         button.isHidden = false
-        hideExit?.cancel()
-        hideExit = Task { [weak button] in
+        hideControls?.cancel()
+        hideControls = Task { [weak button] in
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
             button?.isHidden = true
         }
     }
 
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .mouseMoved || event.type == .leftMouseDragged ||
+        if event.type == .leftMouseDown, let overlay = overlayControls, overlay.isHidden,
+           overlay.frame.contains(event.locationInWindow) {
+            revealControls()
+            return
+        }
+        if event.type == .mouseMoved || event.type == .leftMouseDown || event.type == .leftMouseDragged ||
             event.type == .rightMouseDragged || event.type == .otherMouseDragged {
-            revealFullscreenExit()
+            revealControls()
         }
         if event.type == .leftMouseDown && isMovableByWindowBackground,
-           let root = contentView, let overlay = fullscreenExit,
+           let root = contentView, let overlay = overlayControls,
            !overlay.frame.contains(event.locationInWindow),
            root.bounds.insetBy(dx: 8, dy: 8).contains(event.locationInWindow),
            event.locationInWindow.y > 54 {
@@ -238,6 +287,15 @@ private final class VideoPresentationWindow: NSWindow {
             return
         }
         super.sendEvent(event)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        if (event.keyCode == 53 && flags.isEmpty) || (flags == .command && event.charactersIgnoringModifiers == "w") {
+            close()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 
     override func cancelOperation(_ sender: Any?) { close() }
