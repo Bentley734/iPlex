@@ -299,6 +299,8 @@ namespace MusicRoom
         Uri referrer;
         int lastAudioCount = -1, lastCaptionCount = -1;
         bool audioChosen, captionChosen;
+        internal Action OnStopping { get; set; }
+        bool hostHidden;
         internal bool IsStream { get { return identifyLanguage != null; } }
         int lastVolume = 100;
         Point lastPointer;
@@ -493,6 +495,8 @@ namespace MusicRoom
                 if (media == IntPtr.Zero) throw new InvalidOperationException();
                 try
                 {
+                    if (IsStream && !source.IsFile)
+                        MediaOption(media, OnStopping == null ? ":network-caching=15000" : ":network-caching=3000");
                     if (audioLanguage != null) MediaOption(media, ":audio-language=" + audioLanguage);
                     if (referrer != null) MediaOption(media, ":http-referrer=" + referrer.AbsoluteUri);
                     vlc.SetMedia(player, media);
@@ -648,7 +652,7 @@ namespace MusicRoom
                 if (IsFullscreen) ToggleFullscreen();
                 if (pip == null)
                 {
-                    // Independent, resizable top-level host so minimizing the library leaves PiP visible.
+                    // An independent host keeps playback visible while the main window is hidden.
                     pip = new Form { Text = "iPlex · Picture in Picture", TopMost = true, ShowInTaskbar = false,
                         FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual,
                         BackColor = Color.Black };
@@ -662,6 +666,8 @@ namespace MusicRoom
                 VideoPipLayout.Apply(pip, area, pipBounds, aspect, false);
                 pip.Controls.Add(this);
                 pip.Show();
+                hostHidden = host.Visible;
+                if (hostHidden) host.Hide();
                 pipGesture = new VideoPipGesture(pip, point => {
                     if (!controls.Visible) return false;
                     var child = controls.GetChildAtPoint(controls.PointToClient(point));
@@ -676,8 +682,7 @@ namespace MusicRoom
                 host.Controls.Add(this);
                 BringToFront();
                 pip.Hide();
-                if (host.WindowState == FormWindowState.Minimized) host.WindowState = FormWindowState.Normal;
-                host.Activate();
+                RestoreHost();
             }
             controls.Floating = enabled;
             controls.Icon(controls.Back, enabled ? "close" : "back", enabled ? "Close video" : "Back to library");
@@ -687,6 +692,16 @@ namespace MusicRoom
             Focus();
             Reveal();
             if (floatingChanged != null) floatingChanged(enabled);
+        }
+
+        void RestoreHost()
+        {
+            if (!hostHidden) return;
+            hostHidden = false;
+            if (host == null || host.IsDisposed || host.Disposing) return;
+            if (host.WindowState == FormWindowState.Minimized) host.WindowState = FormWindowState.Normal;
+            host.Show();
+            host.Activate();
         }
 
         internal void EndPlayback() { Close(); }
@@ -737,6 +752,7 @@ namespace MusicRoom
             clock.Dispose();
             activity.Dispose();
             menu.Dispose();
+            if (OnStopping != null) OnStopping();
             if (player != IntPtr.Zero)
             {
                 vlc.Stop(player);
@@ -754,6 +770,7 @@ namespace MusicRoom
                 pip.Controls.Remove(this);
                 pip.Dispose();
                 pip = null;
+                RestoreHost();
             }
         }
     }

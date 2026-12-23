@@ -28,6 +28,18 @@ namespace IStream.Windows
         internal Action OpenPlexSettings { get; set; }
         internal string ServerName { get; set; }
         bool changingSources, pickedSource;
+        CancellationTokenSource buffering;
+        internal void ShowBuffering(CancellationTokenSource cancellation)
+        {
+            buffering = cancellation;
+            if (IsDisposed) return;
+            status.Text = cancellation == null ? "" : "Buffering video…";
+            if (streamPlay != null && !streamPlay.IsDisposed)
+            {
+                streamPlay.Text = cancellation == null ? "Play" : "Cancel";
+                SetStreamButtons();
+            }
+        }
         readonly StreamSources sources;
         readonly Panel body = new Panel { Dock = DockStyle.Fill };
         readonly Label heading = Theme.Text("", Theme.Heading);
@@ -57,7 +69,7 @@ namespace IStream.Windows
         Button more;
 
         // The iPlex host owns the player, including fullscreen and Picture in Picture.
-        internal Func<PlaybackSource, string, string, double, Action<double, bool>, Task<bool>> PlayVideo { get; set; }
+        internal Func<PlaybackSource, string, string, double, Action<double, bool>, CancellationToken, Task<bool>> PlayVideo { get; set; }
         bool initialized;
         int activation;
 
@@ -149,7 +161,11 @@ namespace IStream.Windows
         protected override void OnVisibleChanged(EventArgs e)
         {
             // Returning to a title should not revive autoplay from a previous visit.
-            if (!Visible) activation++;
+            if (!Visible)
+            {
+                activation++;
+                if (buffering != null) buffering.Cancel();
+            }
             base.OnVisibleChanged(e);
         }
 
@@ -640,12 +656,13 @@ namespace IStream.Windows
         {
             if (streamPlay == null || streamPlay.IsDisposed) return;
             var source = available.SelectedItem as PlaybackSource;
-            streamPlay.Enabled = source != null && !playing;
+            streamPlay.Enabled = buffering != null || (source != null && !playing);
             streamDownload.Enabled = source != null && source.Downloadable && !downloading;
         }
 
         async void PlayFromList()
         {
+            if (buffering != null) { buffering.Cancel(); return; }
             var source = available.SelectedItem as PlaybackSource;
             if (source != null) await PlaySources(detail, episode, new[] { source }, false, streams.Token);
         }
@@ -664,7 +681,7 @@ namespace IStream.Windows
                 foreach (var source in choices)
                 {
                     bool finished = await player(source, name, library.Values.Language, library.Position(title, chapter),
-                        (seconds, completed) => library.Record(title, chapter, seconds, completed));
+                        (seconds, completed) => library.Record(title, chapter, seconds, completed), token);
                     if (finished || token.IsCancellationRequested || visit != activation || !Visible) return;
                 }
                 status.Text = automatic ? "No eligible streams could be played. Choose a different source."
