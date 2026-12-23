@@ -58,6 +58,7 @@ Run from the repository root after building. The integration checks use syntheti
 node --test Windows/Tests/MusicContinue.test.cjs Windows/Tests/ToolDriveContinue.test.cjs Windows/Tests/VideoContinue.test.cjs
 powershell.exe -NoProfile -File Windows/Tests/run-istream-checks.ps1
 powershell.exe -NoProfile -File Windows/Tests/run-buffer-checks.ps1
+powershell.exe -NoProfile -File Windows/Tests/run-buffer-player-checks.ps1 -FFmpegPath "C:\path\to\ffmpeg.exe"
 powershell.exe -NoProfile -File Windows/Tests/run-video-checks.ps1
 powershell.exe -NoProfile -File Windows/Tests/run-video-sync-checks.ps1
 powershell.exe -NoProfile -File Windows/Tests/ToolDriveAudioChecks.ps1 -AppPath dist/iPlex.exe
