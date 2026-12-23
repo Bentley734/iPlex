@@ -44,6 +44,7 @@ class VideoActivity : ComponentActivity() {
     private var track: PlayableTrack? = null
     private var requestID = ""
     private var player: ExoPlayer? = null
+    private var ahead: VideoReadAhead? = null
     private var musicController: ListenableFuture<MediaController>? = null
     private var started = false
     private var compatibility = false
@@ -175,7 +176,9 @@ class VideoActivity : ComponentActivity() {
         ready = false
         ended = false
         playerView.player = null
+        ahead?.close()
         player?.release()
+        ahead = VideoReadAhead.create(this, selected)
         message.visibility = View.GONE
         compatibilityButton.visibility = if (original.compatibilityUrl.isBlank() || compatibility) View.GONE else View.VISIBLE
         val builder = ExoPlayer.Builder(this)
@@ -186,7 +189,7 @@ class VideoActivity : ComponentActivity() {
                 .setPrioritizeTimeOverSizeThresholds(false)
                 .build())
         }
-        player = builder.setMediaSourceFactory(TrackMediaSourceFactory(this) { if (it == requestID) selected else null })
+        player = builder.setMediaSourceFactory(TrackMediaSourceFactory(this, ahead) { if (it == requestID) selected else null })
             .build().apply {
                 setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
@@ -206,6 +209,7 @@ class VideoActivity : ComponentActivity() {
                             report(if (player?.playWhenReady == true) "playing" else "paused")
                     }
                     override fun onPlayerError(error: PlaybackException) {
+                        ahead?.close()
                         showError(if (!compatibility && original.compatibilityUrl.isNotBlank())
                             "This version could not be played. Try Use Compatibility Mode."
                         else "This video could not be played. Check your Plex server and its transcoding settings.")
@@ -236,6 +240,8 @@ class VideoActivity : ComponentActivity() {
         ready = false
         musicController?.let(MediaController::releaseFuture)
         musicController = null
+        ahead?.close()
+        ahead = null
         player?.let { positionMs = it.currentPosition.coerceAtLeast(0); resumePlayback = it.playWhenReady; it.release() }
         player = null
         playerView.player = null

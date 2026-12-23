@@ -153,6 +153,7 @@ internal fun prepareMediaRequest(track: PlayableTrack): PreparedMediaRequest {
 @OptIn(UnstableApi::class)
 internal class TrackMediaSourceFactory(
     private val context: Context,
+    private val ahead: VideoReadAhead? = null,
     private val lookup: (String) -> PlayableTrack? = MediaRequests::get,
 ) : MediaSource.Factory {
     private var drm: DrmSessionManagerProvider? = null
@@ -167,10 +168,12 @@ internal class TrackMediaSourceFactory(
                 .setUri(android.net.Uri.fromFile(file)).setMimeType(MimeTypes.VIDEO_MP4).build())
         }
         val request = prepareMediaRequest(track)
-        val http = OkHttpDataSource.Factory(mediaHttpClient(request))
+        val client = mediaHttpClient(request)
+        val http = OkHttpDataSource.Factory(ahead?.calls(client) ?: client)
             .setUserAgent("iPlex Android")
             .setDefaultRequestProperties(request.headers)
-        val factory = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http))
+        val source = ahead?.wrap(request.url, http) ?: http
+        val factory = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, source))
         drm?.let(factory::setDrmSessionManagerProvider)
         policy?.let(factory::setLoadErrorHandlingPolicy)
         return factory.createMediaSource(mediaItem.buildUpon()
