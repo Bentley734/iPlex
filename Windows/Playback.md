@@ -24,7 +24,7 @@ The native player opens inside iPlex. Move the pointer or press a key to bring b
 | P | Toggle Picture in Picture |
 | Escape | Return from fullscreen or PiP, or close inline video |
 
-PiP stays above other windows. Drag the picture to move it and drag any edge or corner to resize it. Use Return to player to continue in the main window. Compatibility playback uses the app window for PiP.
+PiP opens at the video’s display aspect ratio and stays above other windows. Drag the picture to move it and drag any edge or corner to resize it. Reopening PiP fits the picture again while retaining your preferred size and position where space permits. Use Return to player to continue in the main window. Compatibility playback uses the app window for PiP.
 
 Settings shares the equalizer between Music and Tool Drive. Movies and TV use independent audio outputs. The bundled decoders handle additional formats without installing a system codec pack. Some music formats must download and decode into the local playback cache before starting. The cache limits each input and decoded file to about 2 GiB. Formats, profiles, hardware and Plex server settings can affect playback.
 

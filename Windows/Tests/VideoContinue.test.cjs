@@ -34,7 +34,7 @@ class Element {
   pause() { this.paused = true; }
   play() { this.paused = false; return Promise.resolve(); }
   canPlayType() { return 'probably'; }
-  load() { this.currentTime = 0; }
+  load() { this.currentTime = this.readyState = this.videoWidth = this.videoHeight = 0; }
   focus() {}
 }
 
@@ -159,6 +159,83 @@ test('Picture in Picture keeps the original scope while browsing another library
   root.plexNativeVideo({id,result:'closed',seconds:114});
   assert.equal(last('videoWatchUpdate').seconds,114);
   assert.equal(last('videoWatchState').library,'10');
+});
+
+test('WebView PiP starts at the intrinsic size and only refits when the aspect ratio changes', () => {
+  const {root,get,last,messages,snapshots,play} = setup();
+  get('movies').onclick();
+  snapshots([movie],[]);
+  const id = play(movie);
+  root.plexNativeVideo({id,result:'failed'});
+  const video = get('video-player');
+  Object.assign(video,{readyState:1,videoWidth:1920,videoHeight:800});
+  video.events.loadedmetadata();
+  video.events.resize();
+  assert.equal(last('videoPipSize'),undefined);
+  get('video-pip').onclick();
+  assert.deepEqual({...last('videoDisplay')},{action:'videoDisplay',mode:'floating',width:1920,height:800});
+  root.plexVideoDisplay('floating');
+  Object.assign(video,{videoWidth:960,videoHeight:400});
+  video.events.resize();
+  assert.equal(last('videoPipSize'),undefined);
+  Object.assign(video,{videoWidth:540,videoHeight:960});
+  video.events.resize();
+  video.events.loadedmetadata();
+  assert.deepEqual({...last('videoPipSize')},{action:'videoPipSize',width:540,height:960});
+  assert.equal(messages.filter(x => x.action === 'videoPipSize').length,1);
+  get('video-restore').onclick();
+  assert.deepEqual({...last('videoDisplay')},{action:'videoDisplay',mode:'inline'});
+  root.plexVideoDisplay('inline');
+  Object.assign(video,{videoWidth:800,videoHeight:600});
+  video.events.resize();
+  assert.equal(last('videoPipSize').width,540);
+});
+
+test('WebView PiP handles delayed metadata including the interval before host confirmation', () => {
+  for (const confirmFirst of [false,true]) {
+    const {root,get,last,snapshots,play} = setup();
+    get('movies').onclick();
+    snapshots([movie],[]);
+    play(movie,false);
+    const video = get('video-player');
+    get('video-pip').onclick();
+    assert.deepEqual({...last('videoDisplay')},{action:'videoDisplay',mode:'floating',width:0,height:0});
+    if (confirmFirst) root.plexVideoDisplay('floating');
+    video.events.resize();
+    assert.equal(last('videoPipSize'),undefined);
+    Object.assign(video,{readyState:1,videoWidth:640,videoHeight:480});
+    video.events.loadedmetadata();
+    if (!confirmFirst) {
+      assert.equal(last('videoPipSize'),undefined);
+      root.plexVideoDisplay('floating');
+    }
+    assert.deepEqual({...last('videoPipSize')},{action:'videoPipSize',width:640,height:480});
+  }
+});
+
+test('WebView PiP rejects stale dimensions from replaced, hidden, native or closed playback', () => {
+  const {root,get,last,snapshots,play} = setup();
+  get('movies').onclick();
+  snapshots([movie],[]);
+  play(movie,false);
+  const video = get('video-player');
+  get('video-pip').onclick();
+  root.plexVideoDisplay('floating');
+  Object.assign(video,{readyState:1,videoWidth:800,videoHeight:600,currentSrc:url + 'old'});
+  video.events.resize();
+  video.currentSrc = url;
+  video.hidden = true;
+  video.events.loadedmetadata();
+  assert.equal(last('videoPipSize'),undefined);
+  get('video-version').onchange();
+  const id = last('videoPlay').id;
+  root.plexVideoSource({id, hls:url, direct:[{url,index:0,mime:'video/mp4',canNative:true}]});
+  Object.assign(video,{readyState:1,videoWidth:800,videoHeight:600,hidden:false,currentSrc:''});
+  video.events.resize();
+  assert.equal(last('videoPipSize'),undefined);
+  get('video-dialog').close();
+  video.events.resize();
+  assert.equal(last('videoPipSize'),undefined);
 });
 
 test('Direct WebView fallback seeks before saving, reports pauses and keeps a manual watched mark', () => {

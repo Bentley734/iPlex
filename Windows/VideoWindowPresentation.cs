@@ -7,6 +7,39 @@ namespace MusicRoom
 {
     internal enum VideoWindowMode { Inline, Fullscreen, Floating }
 
+    // Share the same initial fit between the borderless VLC and WebView2 windows.
+    // A previous manual resize supplies the preferred length, never the next video's aspect.
+    internal static class VideoPipLayout
+    {
+        internal static Rectangle Fit(Rectangle area, int dpi, Rectangle previous, double aspect, bool top)
+        {
+            if (!(aspect > 0) || Double.IsInfinity(aspect)) aspect = 16.0 / 9; // Metadata still loading.
+            double scale = dpi / 96.0;
+            int inset = Math.Min((int)Math.Round(16 * scale), Math.Min(area.Width, area.Height) / 4);
+            bool restore = !previous.IsEmpty && area.IntersectsWith(previous);
+            var available = restore ? area : Rectangle.Inflate(area, -inset, -inset);
+            double length = restore ? Math.Max(previous.Width,previous.Height) : 480 * scale;
+            double w = Math.Min(available.Width, length * Math.Min(1,aspect));
+            double h = Math.Min(available.Height, w / aspect);
+            int width = Math.Max(1,(int)Math.Round(h * aspect));
+            int height = Math.Max(1,(int)Math.Round(h));
+            int x = restore ? previous.Left : available.Right - width;
+            int y = restore ? previous.Top : top ? available.Top : available.Bottom - height;
+            return new Rectangle(Math.Max(available.Left, Math.Min(x,available.Right - width)),
+                Math.Max(available.Top, Math.Min(y,available.Bottom - height)), width, height);
+        }
+
+        internal static void Apply(Form window, Rectangle area, Rectangle previous, double aspect, bool top)
+        {
+            var bounds = Fit(area, window.DeviceDpi, previous, aspect, top);
+            // The landscape minimum would otherwise add bars to very tall or very wide video.
+            int minWidth = bounds.Width < bounds.Height ? 170 : 260;
+            window.MinimumSize = new Size(Math.Min(bounds.Width, minWidth * window.DeviceDpi / 96),
+                Math.Min(bounds.Height, 170 * window.DeviceDpi / 96));
+            window.Bounds = bounds;
+        }
+    }
+
     internal sealed class VideoWindowPresentation
     {
         const int StyleIndex = -16;
@@ -29,7 +62,13 @@ namespace MusicRoom
 
         internal VideoWindowPresentation(Form window) { this.window = window; }
 
-        internal void SetMode(VideoWindowMode mode)
+        internal void UpdateFloatingSize(double aspect)
+        {
+            if (Mode != VideoWindowMode.Floating || !(aspect > 0)) return;
+            VideoPipLayout.Apply(window, Screen.FromControl(window).WorkingArea, window.Bounds, aspect, true);
+        }
+
+        internal void SetMode(VideoWindowMode mode, double aspect = 0)
         {
             if (Mode == mode) return;
             var display = Screen.FromControl(window);
@@ -67,13 +106,7 @@ namespace MusicRoom
                 else if (mode == VideoWindowMode.Floating)
                 {
                     ApplyStyle(normalStyle & ~WindowFrame);
-                    var area = display.WorkingArea;
-                    var scale = window.DeviceDpi / 96.0;
-                    int width = Math.Min(area.Width, (int)Math.Ceiling(480 * scale));
-                    int height = Math.Min(area.Height, width * 9 / 16);
-                    window.MinimumSize = new Size((int)(260 * scale), (int)(170 * scale));
-                    window.Bounds = area.Contains(floatingBounds) && !floatingBounds.IsEmpty ? floatingBounds :
-                        new Rectangle(area.Right - width - 20, area.Top + 20, width, height);
+                    VideoPipLayout.Apply(window, display.WorkingArea, floatingBounds, aspect, true);
                     window.TopMost = keepOnTop;
                     window.Text = "iPlex · Picture in Picture";
                     pipGesture = new VideoPipGesture(window, point => false);

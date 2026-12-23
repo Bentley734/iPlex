@@ -99,10 +99,16 @@ namespace MusicRoom
             FormClosed += delegate { if (dockIcon != null) dockIcon.Dispose(); };
         }
 
-        void SetWebVideoMode(VideoWindowMode mode)
+        static double WebVideoAspect(Dictionary<string, object> request)
+        {
+            long width = WindowsMediaService.Num(request, "width"), height = WindowsMediaService.Num(request, "height");
+            return width > 0 && height > 0 ? (double)width / height : 0;
+        }
+
+        void SetWebVideoMode(VideoWindowMode mode, double aspect = 0)
         {
             if (closing || floatingPlayer || nativeVideo != null) return;
-            webVideo.SetMode(mode);
+            webVideo.SetMode(mode, aspect);
             FitLibraryWebView();
             Emit("plexVideoDisplay", mode.ToString().ToLowerInvariant());
         }
@@ -265,8 +271,13 @@ namespace MusicRoom
                     {
                         var display = mode == "fullscreen" ? VideoWindowMode.Fullscreen :
                             mode == "floating" ? VideoWindowMode.Floating : VideoWindowMode.Inline;
-                        BeginInvoke(new Action(() => SetWebVideoMode(display)));
+                        double aspect = WebVideoAspect(request);
+                        BeginInvoke(new Action(() => SetWebVideoMode(display, aspect)));
                     }
+                }
+                else if (action == "videoPipSize" && !closing && nativeVideo == null)
+                {
+                    webVideo.UpdateFloatingSize(WebVideoAspect(request));
                 }
                 else if (action == "videoNative")
                 {

@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Drawing;
 using System.IO;
 using System.Threading;
 
@@ -62,6 +63,22 @@ namespace MusicRoom
             }
         }
 
+        static void CheckPipFit(double aspect)
+        {
+            var work = new Rectangle(-1600, 20, 1600, 880);
+            foreach (var previous in new[] { Rectangle.Empty, new Rectangle(-517, 630, 485, 244) })
+            {
+                var size = VideoPipLayout.Fit(work, 96, previous, aspect, false);
+                Require(work.Contains(size) && Math.Max(size.Width, size.Height) == (previous.IsEmpty ? 480 : 485),
+                    "Unexpected PiP bounds " + size);
+                Require(Math.Abs(size.Width / aspect - size.Height) <= 0.5 ||
+                    Math.Abs(size.Height * aspect - size.Width) <= 0.5, "PiP ratio mismatch " + size);
+            }
+            var small = new Rectangle(0, 0, 350, 300);
+            var scaled = VideoPipLayout.Fit(small, 192, Rectangle.Empty, aspect, true);
+            Require(small.Contains(scaled) && scaled.Width > 0 && scaled.Height > 0, "Offscreen scaled PiP");
+        }
+
         static void Video(string file)
         {
             var vlc = NativeVideoRuntime.Load();
@@ -79,6 +96,16 @@ namespace MusicRoom
                 Require(vlc.Play(player) == 0, "Video playback failed");
                 Wait(() => vlc.VideoOutputs(player) > 0 && vlc.Seekable(player) != 0 && vlc.Time(player) > 0,
                     "No seekable video output for " + file);
+                double expected = 4.0 / 3;
+                switch (Path.GetFileNameWithoutExtension(file))
+                {
+                    case "video-wide": expected = 2.4; break;
+                    case "video-anamorphic": expected = 16.0 / 9; break;
+                    case "video-portrait": case "video-rotated": expected = 9.0 / 16; break;
+                }
+                double aspect = vlc.DisplayAspect(player);
+                Require(Math.Abs(aspect - expected) < .001, "Unexpected PiP ratio " + aspect + " for " + file);
+                CheckPipFit(aspect);
                 if (file.EndsWith(".mkv"))
                 {
                     var tracks = vlc.Subtitles(player);
@@ -88,7 +115,7 @@ namespace MusicRoom
                 }
                 vlc.Seek(player, 3000);
                 Wait(() => vlc.Time(player) >= 2800, "Video seek failed");
-                Console.WriteLine("PASS video output and seek: " + Path.GetFileName(file));
+                Console.WriteLine("PASS video output, PiP fit and seek: " + Path.GetFileName(file));
             }
             finally
             {

@@ -29,6 +29,13 @@ namespace MusicRoom
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate int SetInt(IntPtr player, int value);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void SetLong(IntPtr player, long value);
 
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate uint GetTracks(IntPtr media, out IntPtr tracks);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate void ReleaseTracks(IntPtr tracks, uint count);
+        readonly GetTracks getTracks;
+        readonly ReleaseTracks releaseTracks;
+        readonly CreatePlayer getMedia;
+        readonly IntValue videoTrack;
+
         internal readonly New Create;
         internal readonly Release ReleaseInstance, ReleasePlayer, ReleaseMedia, Pause, Stop;
         internal readonly CreatePlayer Player;
@@ -82,6 +89,10 @@ namespace MusicRoom
             AddOption = Bind<SetPointer>(module, "libvlc_media_add_option");
             VideoOutputs = Bind<IntValue>(module, "libvlc_media_player_has_vout");
             ReleaseMedia = Bind<Release>(module, "libvlc_media_release");
+            getMedia = Bind<CreatePlayer>(module, "libvlc_media_player_get_media");
+            videoTrack = Bind<IntValue>(module, "libvlc_video_get_track");
+            getTracks = Bind<GetTracks>(module, "libvlc_media_tracks_get");
+            releaseTracks = Bind<ReleaseTracks>(module, "libvlc_media_tracks_release");
             SetMedia = Bind<SetPointer>(module, "libvlc_media_player_set_media");
             Window = Bind<SetPointer>(module, "libvlc_media_player_set_hwnd");
             Play = Bind<IntValue>(module, "libvlc_media_player_play");
@@ -99,6 +110,58 @@ namespace MusicRoom
             SubtitleCount = Bind<IntValue>(module, "libvlc_video_get_spu_count");
             subtitleDescriptions = Bind<CreatePlayer>(module, "libvlc_video_get_spu_description");
             releaseDescriptions = Bind<Release>(module, "libvlc_track_description_list_release");
+        }
+
+        // The libVLC 3 track list reports the visible raster, sample aspect ratio, and
+        // rotation separately. The raw stored width and height alone can be misleading.
+        [StructLayout(LayoutKind.Sequential)]
+        struct MediaTrackInfo
+        {
+            internal uint Codec, OriginalCodec;
+            internal int Id, Type, Profile, Level;
+            internal IntPtr Details;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct VideoTrackInfo
+        {
+            internal uint Height, Width, SarNum, SarDen, FrameRateNum, FrameRateDen;
+            internal int Orientation;
+        }
+
+        internal double DisplayAspect(IntPtr player)
+        {
+            if (player == IntPtr.Zero) return 0;
+            var media = getMedia(player);
+            if (media == IntPtr.Zero) return 0;
+            IntPtr tracks = IntPtr.Zero;
+            uint count = 0;
+            try
+            {
+                int selected = videoTrack(player);
+                count = getTracks(media, out tracks);
+                double first = 0;
+                for (int i = 0; i < count; i++)
+                {
+                    var ptr = Marshal.ReadIntPtr(tracks, i * IntPtr.Size);
+                    if (ptr == IntPtr.Zero) continue;
+                    var track = Marshal.PtrToStructure<MediaTrackInfo>(ptr);
+                    if (track.Type != 1 || track.Details == IntPtr.Zero) continue;
+                    var video = Marshal.PtrToStructure<VideoTrackInfo>(track.Details);
+                    if (video.Width == 0 || video.Height == 0) continue;
+                    double ratio = (double)video.Width / video.Height;
+                    if (video.SarNum > 0 && video.SarDen > 0) ratio *= (double)video.SarNum / video.SarDen;
+                    if (video.Orientation >= 4 && video.Orientation <= 7) ratio = 1 / ratio;
+                    if (track.Id == selected) return ratio;
+                    if (first == 0) first = ratio;
+                }
+                return first;
+            }
+            finally
+            {
+                if (count != 0) releaseTracks(tracks, count);
+                ReleaseMedia(media);
+            }
         }
 
         internal List<SubtitleTrack> Subtitles(IntPtr player)
@@ -230,6 +293,7 @@ namespace MusicRoom
         Action<bool> floatingChanged;
         VideoWindowPresentation presentation;
         Rectangle pipBounds;
+        bool waitingForPipSize;
         internal bool IsFloating { get { return pip != null && pip.Visible; } }
         internal bool IsFullscreen { get { return presentation != null && presentation.Mode == VideoWindowMode.Fullscreen; } }
         readonly Timer clock = new Timer { Interval = 250 };
@@ -390,6 +454,15 @@ namespace MusicRoom
                 Close();
                 return;
             }
+            if (waitingForPipSize && hasVideo && IsFloating)
+            {
+                double aspect = vlc.DisplayAspect(player);
+                if (aspect > 0)
+                {
+                    VideoPipLayout.Apply(pip, Screen.FromControl(pip).WorkingArea, pip.Bounds, aspect, false);
+                    waitingForPipSize = false;
+                }
+            }
             long time = vlc.Time(player);
             if (time >= 0) position = time;
             if (waitingForResume && time >= startAt * 1000 - 2000) waitingForResume = false;
@@ -510,16 +583,15 @@ namespace MusicRoom
                     // Independent, resizable top-level host so minimizing the library leaves PiP visible.
                     pip = new Form { Text = "iPlex · Picture in Picture", TopMost = true, ShowInTaskbar = false,
                         FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual,
-                        BackColor = Color.Black, MinimumSize = new Size(260 * DeviceDpi / 96,170 * DeviceDpi / 96) };
+                        BackColor = Color.Black };
                     pip.FormClosing += (sender,e) => {
                         if (!stopping && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; SetFloating(false); }
                     };
                 }
                 var area = Screen.FromControl(host).WorkingArea;
-                int w = Math.Min(480 * DeviceDpi / 96,area.Width - 32);
-                int h = Math.Min(w * 9 / 16,area.Height - 32);
-                pip.Bounds = !pipBounds.IsEmpty && area.Contains(pipBounds) ? pipBounds :
-                    new Rectangle(area.Right - w - 16,area.Bottom - h - 16,w,h);
+                double aspect = vlc.DisplayAspect(player);
+                waitingForPipSize = aspect <= 0;
+                VideoPipLayout.Apply(pip, area, pipBounds, aspect, false);
                 pip.Controls.Add(this);
                 pip.Show();
                 pipGesture = new VideoPipGesture(pip, point => {

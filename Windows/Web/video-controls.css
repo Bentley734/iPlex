@@ -8,6 +8,7 @@
 #video-stage:has(> #video-player[hidden]) { display:none; }
 #video-stage #video-player { height:100%; object-fit:contain; }
 @media (max-height:560px) { #video-dialog #video-playing-summary { display:none; } }
+html:has(#video-dialog[data-display]) { overflow:hidden; }
 #video-dialog[data-display] > #video-stage { display:block; width:100%; height:100%; border-radius:0; }
 #video-dialog[data-display="floating"] #video-controls, #video-player[hidden] + #video-controls { display:none; }
 #video-dialog header { flex-wrap:wrap; }

@@ -1148,9 +1148,34 @@
     fullscreen.disabled = pip.disabled = !available;
   }
 
-  function requestDisplay(mode) {
-    host({action:'videoDisplay', mode});
+  let pipSize;
+  function webVideoSize() {
+    if (!dialog.open || video.hidden || nativeActive || nativeFloating || failed || source?.id !== playbackID) return;
+    // A source change can leave the previous video's dimensions visible until load starts.
+    if (video.readyState < 1 || (video.currentSrc && video.currentSrc !== video.src)) return {width:0, height:0};
+    return {width:video.videoWidth, height:video.videoHeight};
   }
+
+  function requestDisplay(mode) {
+    if (mode !== 'floating') {
+      host({action:'videoDisplay', mode});
+      return;
+    }
+    pipSize = webVideoSize();
+    if (pipSize) host({action:'videoDisplay', mode, ...pipSize});
+  }
+
+  function updatePipSize() {
+    if (dialog.dataset.display !== 'floating') return;
+    const size = webVideoSize();
+    if (!size?.width || !size.height) return;
+    // Adaptive streams can change resolution without changing the picture shape.
+    if (pipSize?.width && pipSize.height && pipSize.width * size.height === size.width * pipSize.height) return;
+    pipSize = size;
+    host({action:'videoPipSize', ...size});
+  }
+
+  video.addEventListener('resize', updatePipSize);
 
   let hideExitTimer;
   function revealFullscreenExit() {
@@ -1178,6 +1203,7 @@
       video.focus();
     }
     else if (display === 'floating') {
+      updatePipSize();
       restore.textContent = 'Return to player';
       revealFullscreenExit();
       video.focus();
@@ -1391,6 +1417,7 @@
     } else direct();
   };
   video.addEventListener('loadedmetadata', () => {
+    updatePipSize();
     for (let index = 0; index < video.textTracks.length; index++)
       initializeSubtitle(video.textTracks[index]);
     applyResume();

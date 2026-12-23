@@ -65,6 +65,19 @@ if ($FFmpegPath) {
         if ($LASTEXITCODE) { throw "Cannot generate $ext" }
         $files += $file
     }
+    # Verify display geometry, including a rotated source with non-square pixels.
+    $shapes = [ordered]@{ wide='384x160'; portrait='180x320'; anamorphic='180x144' }
+    foreach ($shape in $shapes.Keys) {
+        $file = Join-Path $work "video-$shape.mp4"
+        $sar = if ($shape -eq 'anamorphic') { '64/45' } else { '1' }
+        & $FFmpegPath -v error -y -f lavfi -i "testsrc2=duration=5:size=$($shapes[$shape]):rate=20" -vf "setsar=$sar" -g 10 -c:v libx264 $file
+        if ($LASTEXITCODE) { throw "Cannot generate $shape" }
+        $files += $file
+    }
+    $rotated = Join-Path $work 'video-rotated.mp4'
+    & $FFmpegPath -v error -y -display_rotation 90 -i (Join-Path $work 'video-anamorphic.mp4') -c copy $rotated
+    if ($LASTEXITCODE) { throw 'Cannot generate rotated video' }
+    $files += $rotated
 }
 & $test @files
 if ($LASTEXITCODE) { throw 'Codec playback checks failed.' }
