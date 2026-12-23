@@ -33,6 +33,9 @@ class AppSmokeTest {
         compose.onNodeWithText("Your library. Every screen.").assertIsDisplayed()
         compose.onNodeWithText("Connect Plex").assertIsDisplayed()
         screenshot("01-plex-landing")
+        compose.onNodeWithText("iStream").assertIsDisplayed()
+        compose.onNodeWithText("Downloads").performClick()
+        compose.onNodeWithText("No downloads yet").assertIsDisplayed()
     }
 
     @Test fun oledPersistsAcrossActivityRecreation() {

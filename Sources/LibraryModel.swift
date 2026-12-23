@@ -48,6 +48,7 @@ final class LibraryModel: ObservableObject {
     @Published private var lastVideoSection: PlexVideoKind?
     @Published private(set) var toolDriveSelected = false
     @Published private(set) var downloadsSelected = false
+    @Published private(set) var iStreamSelected = false
     @Published private var sectionNames = [String: String]()
     @Published var selectedDownload: OfflineMedia?
     @Published var selectedVideoSearchResult: PlexVideoItem?
@@ -109,6 +110,122 @@ final class LibraryModel: ObservableObject {
         var completions = [(MusicImage?) -> Void]()
     }
 
+    // Store media identities only. Resume resolves the collection again to get fresh Plex URLs.
+    struct ListeningPoint: Codable, Identifiable {
+        let entry: MusicEntry
+        let trackID: String
+        let occurrence: String?
+        let number: Int
+        let title: String
+        let seconds: Double
+        let duration: Double
+
+        var id: String { entry.kind.rawValue + ":" + entry.id }
+
+        func position(in tracks: [LiveTrack], offline: Bool = false) -> DesktopResumePosition? {
+            let matches = tracks.indices.filter { index in
+                let track = tracks[index]
+                if offline { return track.number == number && track.title == title }
+                return track.plexID == trackID && (occurrence == nil || track.playlistItemID == occurrence)
+            }
+            guard let index = matches.count == 1 ? matches.first : matches.first(where: { tracks[$0].number == number }),
+                  seconds.isFinite, seconds >= 0, seconds < 86_400,
+                  (tracks[index].duration ?? 0) <= 0 || seconds < (tracks[index].duration ?? 0) else { return nil }
+            return DesktopResumePosition(index: index, title: tracks[index].title, seconds: seconds)
+        }
+    }
+
+    @Published private(set) var listening: [ListeningPoint] = []
+    @Published private(set) var downloadedListening: [ListeningPoint] = []
+    private var queueCollections: [UUID: MusicEntry] = [:]
+    private var dismissedCollections = Set<String>()
+    private var lastListeningWrite = Date.distantPast
+    private var lastListeningTrack: UUID?
+    private var listeningScope: String?
+    private static let downloadListeningKey = "MusicListening.downloads"
+
+    private func reloadListening() {
+        let login = service.videoWatchScope
+        listeningScope = login.isEmpty || serverID.isEmpty || libraryID.isEmpty
+            ? nil : "MusicListening.\(login).\(serverID).\(libraryID)"
+        listening = listeningScope.map(Self.savedListening) ?? []
+    }
+
+    private static func savedListening(_ key: String) -> [ListeningPoint] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let rows = try? JSONDecoder().decode([ListeningPoint].self, from: data) else { return [] }
+        return Array(rows.filter { $0.seconds.isFinite && (0..<86_400).contains($0.seconds) }.prefix(12))
+    }
+
+    private func storeListening(_ rows: [ListeningPoint], offline: Bool) {
+        guard let key = offline ? Self.downloadListeningKey : listeningScope else { return }
+        if offline { downloadedListening = rows } else { listening = rows }
+        if let data = try? JSONEncoder().encode(rows) { UserDefaults.standard.set(data, forKey: key) }
+    }
+
+    private func recordListening() {
+        guard let track = currentTrack, let entry = queueCollections[track.id] else { return }
+        let offline = track.url.isFileURL
+        let key = entry.kind.rawValue + ":" + entry.id
+        guard !dismissedCollections.contains(key) else { return }
+        var rows = offline ? downloadedListening : listening
+        if state.status == "finished" {
+            if rows.contains(where: { $0.id == key }) {
+                storeListening(rows.filter { $0.id != key }, offline: offline)
+            }
+            return
+        }
+        let seconds = state.elapsed
+        guard state.playing || state.status == "paused", seconds.isFinite, seconds >= 0, seconds < 86_400,
+              state.duration <= 0 || seconds < state.duration else { return }
+        let previous = rows.first { $0.id == key }
+        let changed = lastListeningTrack != track.id
+        guard seconds >= 5 || (previous != nil && lastListeningTrack != nil) else { return }
+        if !changed && (previous?.seconds == seconds || (state.playing && Date().timeIntervalSince(lastListeningWrite) < 5)) { return }
+        guard let id = offline ? String(track.number) : track.plexID else { return }
+        let point = ListeningPoint(entry: entry, trackID: id, occurrence: track.playlistItemID,
+                                   number: track.number, title: track.title, seconds: seconds, duration: state.duration)
+        rows.removeAll { $0.id == key }
+        rows.insert(point, at: 0)
+        lastListeningTrack = track.id
+        lastListeningWrite = Date()
+        storeListening(Array(rows.prefix(12)), offline: offline)
+    }
+
+    func dismissListening(_ point: ListeningPoint, offline: Bool) {
+        dismissedCollections.insert(point.id)
+        storeListening((offline ? downloadedListening : listening).filter { $0.id != point.id }, offline: offline)
+    }
+
+    func resumeListening(_ point: ListeningPoint, offline: Bool) {
+        if offline {
+            if let item = MediaDownloads.shared.items.first(where: { $0.id.uuidString == point.entry.id && $0.kind == .music }) {
+                playDownload(item)
+            } else {
+                dismissListening(point, offline: true)
+                message = "This download is no longer available."
+            }
+            return
+        }
+        guard !reconnecting, let scope = listeningScope else { return }
+        perform {
+            let queue = try await self.request { self.service.musicTracks(entry: point.entry, completion: $0) }
+            try Task.checkCancellation()
+            guard self.listeningScope == scope, self.listening.contains(where: { $0.id == point.id }) else { return }
+            guard let position = point.position(in: queue) else {
+                throw UpdateError("This track has changed. Open the collection to choose another track.")
+            }
+            self.startQueue(queue, entry: point.entry, index: position.index, autoplay: true, resume: position)
+        }
+    }
+
+    private func prepareListening(_ tracks: [LiveTrack], entry: MusicEntry) {
+        queueCollections.removeAll()
+        dismissedCollections.removeAll()
+        lastListeningTrack = nil
+        for track in tracks { queueCollections[track.id] = entry }
+    }
+
     struct PlayerState {
         var title = ""
         var elapsed = 0.0
@@ -123,6 +240,7 @@ final class LibraryModel: ObservableObject {
     }
 
     init() {
+        downloadedListening = Self.savedListening(Self.downloadListeningKey)
         artwork.countLimit = 100
         connected = service.status.connected
         let defaults = UserDefaults.standard
@@ -148,6 +266,7 @@ final class LibraryModel: ObservableObject {
         }
         toolDriveSelected = defaults.string(forKey: Self.videoSectionKey) == HeaderBrandSection.toolDrive.rawValue
         downloadsSelected = defaults.string(forKey: Self.videoSectionKey) == HeaderBrandSection.downloads.rawValue
+        iStreamSelected = defaults.string(forKey: Self.videoSectionKey) == HeaderBrandSection.iStream.rawValue
         serverID = service.rememberedServerID ?? ""
         if let saved = service.rememberedMusicSelection {
             serverID = saved.server
@@ -171,6 +290,7 @@ final class LibraryModel: ObservableObject {
         player.onQueueChange = { [weak self] queue in
             self?.playingTracks = queue
             if queue.isEmpty {
+                self?.queueCollections.removeAll()
                 self?.playingAlbum = nil
                 self?.originalQueueIDs.removeAll()
                 self?.playingArtwork = nil
@@ -184,6 +304,7 @@ final class LibraryModel: ObservableObject {
                                       playing: value["playing"] as? Bool ?? false, previous: value["canPrevious"] as? Bool ?? false,
                                       next: value["canNext"] as? Bool ?? false, index: value["trackIndex"] as? Int,
                                       message: value["message"] as? String ?? "", nextTitle: value["nextTitle"] as? String)
+            if value["listeningReady"] as? Bool == true { self?.recordListening() }
             if let index = value["trackIndex"] as? Int { self?.refreshPlayingArtwork(at: index) }
         }
     }
@@ -361,6 +482,8 @@ final class LibraryModel: ObservableObject {
         stopCachingCovers()
         coverCacheStatus = ""
         pins = []
+        listeningScope = nil
+        listening = []
         selectedGroup = nil
         selectedDetail = nil
         entries = []
@@ -403,6 +526,7 @@ final class LibraryModel: ObservableObject {
         if section != videoSection { selectedCredit = nil }
         if let section, !visibleVideoKinds.contains(section) || serverID.isEmpty { return }
         toolDriveSelected = false
+        iStreamSelected = false
         downloadsSelected = false
         lastVideoSection = section
         UserDefaults.standard.set(section?.rawValue, forKey: Self.videoSectionKey)
@@ -411,6 +535,7 @@ final class LibraryModel: ObservableObject {
     func selectToolDrive() {
         selectedVideoSearchResult = nil
         lastVideoSection = nil
+        iStreamSelected = false
         downloadsSelected = false
         toolDriveSelected = true
         UserDefaults.standard.set(HeaderBrandSection.toolDrive.rawValue, forKey: Self.videoSectionKey)
@@ -420,14 +545,26 @@ final class LibraryModel: ObservableObject {
         selectedVideoSearchResult = nil
         lastVideoSection = nil
         toolDriveSelected = false
+        iStreamSelected = false
         downloadsSelected = true
         UserDefaults.standard.set(HeaderBrandSection.downloads.rawValue, forKey: Self.videoSectionKey)
+    }
+
+    func selectIStream() {
+        selectedVideoSearchResult = nil
+        selectedCredit = nil
+        lastVideoSection = nil
+        toolDriveSelected = false
+        downloadsSelected = false
+        iStreamSelected = true
+        UserDefaults.standard.set(HeaderBrandSection.iStream.rawValue, forKey: Self.videoSectionKey)
     }
 
     var musicNavigationSelected: Bool { activeSection == .music || toolDriveSelected }
 
     var activeSection: HeaderBrandSection {
         if toolDriveSelected { return .toolDrive }
+        if iStreamSelected { return .iStream }
         if downloadsSelected { return .downloads }
         return HeaderBrandSection(video: videoSection)
     }
@@ -455,13 +592,17 @@ final class LibraryModel: ObservableObject {
             LiveTrack(number: index + 1, title: file.title, duration: file.duration,
                       url: MediaDownloads.shared.url(file, in: item), artist: item.detail)
         }
-        guard let first = tracks.first else { return }
-        playingAlbum = MusicEntry(id: item.id.uuidString, title: item.title, artist: item.detail,
+        guard !tracks.isEmpty else { return }
+        let entry = MusicEntry(id: item.id.uuidString, title: item.title, artist: item.detail,
                                   year: nil, genres: [], artworkPath: nil, kind: .albums)
+        let point = downloadedListening.first { $0.entry.id == entry.id }
+        let position = point?.position(in: tracks, offline: true)
+        playingAlbum = entry
+        prepareListening(tracks, entry: entry)
         originalQueueIDs = Set(tracks.map(\.id))
         playingArtworkKey = nil
         playingArtwork = nil
-        player.loadTracks(tracks, collection: item.title, startTrack: first.number - 1, autoplay: true)
+        player.loadTracks(tracks, collection: item.title, startTrack: position?.index ?? 0, autoplay: true, resume: position)
     }
 
     func sectionName(_ section: HeaderBrandSection) -> String {
@@ -522,6 +663,7 @@ final class LibraryModel: ObservableObject {
     }
 
     private func loadPins() {
+        reloadListening()
         pins = pinPreference.flatMap(UserDefaults.standard.data(forKey:))
             .flatMap { try? JSONDecoder().decode([MusicEntry].self, from: $0) } ?? []
     }
@@ -705,7 +847,9 @@ final class LibraryModel: ObservableObject {
         if playingTracks.isEmpty || state.status == "finished" {
             startQueue(additions, entry: entry, index: 0, autoplay: playNext)
         } else if playingTracks.count + additions.count <= PlexParser.musicPlaylistLimit {
-            player.enqueue(additions, playNext: playNext)
+            let copies = additions.map { $0.queuedCopy() }
+            for track in copies { queueCollections[track.id] = entry }
+            player.enqueue(copies, playNext: playNext)
         } else {
             message = "The playback queue can hold up to 10,000 tracks."
             return
@@ -721,13 +865,15 @@ final class LibraryModel: ObservableObject {
             .filter { Double($0.ratingCount) >= Double(highest) * 0.25 }.map(\.id))
     }
 
-    private func startQueue(_ tracks: [LiveTrack], entry album: MusicEntry, index: Int, autoplay: Bool) {
+    private func startQueue(_ tracks: [LiveTrack], entry album: MusicEntry, index: Int, autoplay: Bool,
+                            resume: DesktopResumePosition? = nil) {
+        prepareListening(tracks, entry: album)
         playingAlbum = album
         originalQueueIDs = Set(tracks.map(\.id))
         playingArtworkKey = nil
         playingArtwork = nil
         player.loadRemoteTracks(tracks, collection: album.title, artist: album.artist, startTrack: index, autoplay: autoplay,
-                                maximumTracks: album.kind == .playlists ? PlexParser.musicPlaylistLimit : 250)
+                                resume: resume, maximumTracks: album.kind == .playlists ? PlexParser.musicPlaylistLimit : 250)
     }
 
     private func refreshPlayingArtwork(at index: Int) {

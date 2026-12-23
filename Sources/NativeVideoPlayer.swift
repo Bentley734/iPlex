@@ -1,5 +1,6 @@
 import SwiftUI
 #if os(macOS)
+import AppKit
 import VLCKit
 #elseif os(iOS)
 import MobileVLCKit
@@ -14,6 +15,16 @@ struct NativeVideoPlayer: View {
     let progress: (Double, Bool) -> Void
     let fallback: ((Double) -> Void)?
     var onFailure: (() -> Void)? = nil
+    var streamReferer: URL? = nil
+    var streamAudioLanguage: String? = nil
+    var playbackState: ((Double, VideoWatchAction) -> Void)? = nil
+
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var controlsVisible = true
+    @State private var activity = 0
+    #if os(tvOS)
+    @FocusState private var revealFocused: Bool
+    #endif
 
     #if os(macOS)
     @Environment(\.macVideoPresentation) private var presentation
@@ -38,11 +49,77 @@ struct NativeVideoPlayer: View {
     }
 
     var body: some View {
-        VStack(spacing: 8) {
+        ZStack(alignment: .bottom) {
             drawable.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
                     if !ready { ProgressView("Opening video…").allowsHitTesting(false) }
                 }
+                #if !os(tvOS)
+                .contentShape(Rectangle())
+                .onTapGesture { revealControls() }
+                #endif
+            if controlsVisible || !playing || scrubbing || voiceOver {
+                controls.padding(.top, 10).background(Color.black.opacity(0.74))
+                    .transition(.opacity)
+                    #if os(tvOS)
+                    .onMoveCommand { _ in revealControls() }
+                    #endif
+            }
+            #if os(tvOS)
+            if !controlsVisible && playing && !voiceOver {
+                Button(action: revealControls) {
+                    Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusEffectDisabled()
+                .focused($revealFocused)
+                .task { revealFocused = true }
+                .accessibilityLabel("Show playback controls")
+                .onMoveCommand { _ in revealControls() }
+            }
+            #endif
+        }
+        .animation(.easeOut(duration: 0.16), value: controlsVisible)
+        #if os(tvOS)
+        .onPlayPauseCommand(perform: toggle)
+        #elseif os(macOS)
+        .onContinuousHover { phase in
+            if case .active = phase { revealControls() }
+        }
+        #endif
+        .onChange(of: playing) { _, _ in revealControls() }
+        .onChange(of: scrubbing) { _, _ in revealControls() }
+        .task(id: activity) {
+            guard playing, !scrubbing, !voiceOver else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            controlsVisible = false
+        }
+        .task(id: url) { await play() }
+        #if os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            stopPlayback()
+        }
+        #endif
+        .onDisappear(perform: stopPlayback)
+    }
+
+    private func stopPlayback() {
+        guard player.media != nil else { return }
+        if ready && !ended {
+            if let playbackState { playbackState(current, .stopped) }
+            else { progress(current, false) }
+        }
+        player.stop()
+        player.media = nil
+    }
+
+    private func revealControls() {
+        controlsVisible = true
+        activity &+= 1
+    }
+
+    private var controls: some View {
+        VStack(spacing: 8) {
             HStack(spacing: 14) {
                 Button("Back 10 seconds", systemImage: "gobackward.10") { seek(current - 10) }
                     .labelStyle(.iconOnly).disabled(!seekable)
@@ -81,15 +158,6 @@ struct NativeVideoPlayer: View {
             }
             .font(.callout).padding(.horizontal, 16).padding(.bottom, 8)
         }
-        #if os(tvOS)
-        .onPlayPauseCommand(perform: toggle)
-        #endif
-        .task(id: url) { await play() }
-        .onDisappear {
-            if ready { progress(current, ended) }
-            player.stop()
-            player.media = nil
-        }
     }
 
     @ViewBuilder private var drawable: some View {
@@ -108,8 +176,20 @@ struct NativeVideoPlayer: View {
         #endif
     }
 
+    private func makeMedia() -> VLCMedia {
+        let media = VLCMedia(url: url)
+        if !url.isFileURL, streamAudioLanguage != nil { media.addOption(":network-caching=15000") }
+        if let streamReferer, ["https", "http"].contains(streamReferer.scheme?.lowercased() ?? "") {
+            media.addOption(":http-referrer=" + streamReferer.absoluteString)
+        }
+        if let language = streamAudioLanguage, language != "all", !language.isEmpty {
+            media.addOption(":audio-language=" + language)
+        }
+        return media
+    }
+
     private func play() async {
-        player.media = VLCMedia(url: url)
+        player.media = makeMedia()
         player.play()
         let start = ContinuousClock.now
         var lastReport = start
@@ -121,10 +201,15 @@ struct NativeVideoPlayer: View {
             switch player.state {
             case .playing, .paused: ready = true
             case .ended:
-                if !ended { progress(current, true) }
-                ended = true
+                if !ended {
+                    ended = true
+                    #if os(macOS)
+                    presentation?.returnInline()
+                    #endif
+                    progress(current, true)
+                }
             case .error:
-                if let fallback { fallback(current) } else { onFailure?() }
+                playbackFailed()
                 return
             default: break
             }
@@ -133,16 +218,19 @@ struct NativeVideoPlayer: View {
             if length > 0 { duration = length }
             seekable = player.isSeekable
             if ready && !ended { updateSubtitles() }
+            #if os(macOS)
+            if ready && player.hasVideoOut { presentation?.updateVideoSize(player.videoSize) }
+            #endif
             if awaitingSeek, ready, seekable, duration > 0 {
                 awaitingSeek = false
                 if startAt < duration { seek(startAt) }
             }
-            if ready, !awaitingSeek, !ended, ContinuousClock.now - lastReport >= .seconds(5) {
+            if ready, playing, !awaitingSeek, !ended, ContinuousClock.now - lastReport >= .seconds(5) {
                 lastReport = ContinuousClock.now
                 progress(current, false)
             }
             if !ready && ContinuousClock.now - start > .seconds(30) {
-                if let fallback { fallback(current) } else { onFailure?() }
+                playbackFailed()
                 return
             }
             do { try await Task.sleep(for: .milliseconds(250)) }
@@ -150,12 +238,23 @@ struct NativeVideoPlayer: View {
         }
     }
 
+    private func playbackFailed() {
+        #if os(macOS)
+        presentation?.returnInline()
+        #endif
+        if let fallback { fallback(current) } else { onFailure?() }
+    }
+
     private func toggle() {
         guard ready else { return }
-        if playing { player.pause() }
+        revealControls()
+        if playing {
+            player.pause()
+            playbackState?(current, .paused)
+        }
         else {
             if ended {
-                player.media = VLCMedia(url: url)
+                player.media = makeMedia()
                 ended = false
                 current = 0
                 subtitleDefaultApplied = false
@@ -187,8 +286,10 @@ struct NativeVideoPlayer: View {
 
     private func seek(_ seconds: Double) {
         guard seekable else { return }
+        revealControls()
         current = min(max(0, seconds), max(duration, 0))
         player.time = VLCTime(int: Int32(clamping: Int(current * 1_000)))
+        if !playing { playbackState?(current, .paused) }
     }
 
     private func time(_ seconds: Double) -> String {

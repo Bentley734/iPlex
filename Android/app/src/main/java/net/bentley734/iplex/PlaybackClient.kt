@@ -55,12 +55,12 @@ class PlaybackClient(context: Context) {
         }
     }
 
-    fun play(tracks: List<PlayableTrack>, index: Int = 0) {
+    fun play(tracks: List<PlayableTrack>, index: Int = 0, position: Long = 0L) {
         if (tracks.isEmpty()) return
         command { player ->
             try {
                 val items = MediaRequests.replaceAudio(tracks)
-                player.setMediaItems(items, index.coerceIn(items.indices), 0L)
+                player.setMediaItems(items, index.coerceIn(items.indices), position.coerceAtLeast(0))
                 player.prepare()
                 player.play()
                 mutableState.value = mutableState.value.copy(error = "")

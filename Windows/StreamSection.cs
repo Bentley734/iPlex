@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using StreamApp = IStream.Windows;
 
@@ -65,19 +66,33 @@ namespace MusicRoom
                 (File.GetAttributes(file) & FileAttributes.ReparsePoint) == 0;
         }
 
-        Task<bool> PlayStreamVideo(StreamApp.PlaybackSource source, string title, string language, double resume,
-                                   Action<double, bool> record)
+        async Task<bool> PlayStreamVideo(StreamApp.PlaybackSource source, string title, string language, double resume,
+                                   Action<double, bool> record, CancellationToken token)
         {
-            if (closing || streamPanel == null || !streamPanel.Visible) return Task.FromResult(true);
+            if (closing || streamPanel == null || !streamPanel.Visible) return true;
             if (source == null || !ValidStreamSource(source.Url) || (source.IsPlex && !media.CurrentPlexPart(source.Url)))
-                return Task.FromResult(false);
+                return false;
             if (nativeVideo != null) nativeVideo.EndPlayback();
             Emit("iStreamPlaying", null);
+            StreamApp.StreamBuffer buffer = null;
             var finished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             try
             {
                 var watch = media.StartStreamWatch(source, ref resume);
-                nativeVideo = new NativeVideoWindow(source.Url, title, resume, true, false, false, (result, seconds) => {
+                if (!source.Url.IsFile)
+                {
+                    using (var preparing = CancellationTokenSource.CreateLinkedTokenSource(token))
+                    {
+                        streamPanel.ShowBuffering(preparing);
+                        try { buffer = await StreamApp.StreamBuffer.Open(source, resume, preparing.Token); }
+                        catch (OperationCanceledException) { return true; }
+                        finally { streamPanel.ShowBuffering(null); }
+                        if (preparing.IsCancellationRequested || closing || !streamPanel.Visible || nativeVideo != null ||
+                            (source.IsPlex && !media.CurrentPlexPart(source.Url))) return true;
+                    }
+                }
+                var address = buffer == null ? source.Url : buffer.Address;
+                nativeVideo = new NativeVideoWindow(address, title, resume, true, false, false, (result, seconds) => {
                     if (result != "failed" && (seconds >= 5 || result == "ended"))
                     {
                         try
@@ -92,19 +107,25 @@ namespace MusicRoom
                     nativeVideo = null;
                     finished.TrySetResult(result != "failed");
                 });
-                var referer = source.Url.IsFile ? null : StreamApp.Network.WebUri(source.Referer);
+                if (buffer != null)
+                {
+                    nativeVideo.OnStopping = buffer.Dispose;
+                    nativeVideo.BufferReadFailed = () => buffer.ReadFailed;
+                }
+                var referer = source.Url.IsFile || buffer != null ? null : StreamApp.Network.WebUri(source.Referer);
                 var spoken = source.Languages.Length == 1 ? source.Languages[0] : null;
                 nativeVideo.ConfigureStream(referer, StreamApp.AudioPreferences.TrackLanguage(language), spoken,
                     StreamApp.AudioPreferences.TrackLanguage);
                 nativeVideo.SetOLED(oledTheme);
                 nativeVideo.PlayIn(this, null);
+                return await finished.Task;
             }
             catch (Exception)
             {
                 if (nativeVideo != null) { nativeVideo.Dispose(); nativeVideo = null; }
-                finished.TrySetResult(false);
+                return false;
             }
-            return finished.Task;
+            finally { if (buffer != null) buffer.Dispose(); }
         }
     }
 }

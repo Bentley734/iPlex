@@ -48,6 +48,7 @@ private struct MusicWindow: View {
     @AppStorage(ArtworkPalette.preferenceKey) private var artworkColors = false
     @AppStorage(LibraryLayout.preferenceKey) private var libraryLayout = LibraryLayout.grid
     @AppStorage(LibraryArtworkSize.preferenceKey) private var libraryArtworkSize = LibraryArtworkSize.medium
+    @AppStorage("LibrarySidebarHidden") private var sidebarHidden = false
     @AppStorage("LibrarySidebarWidth") private var sidebarPreference = 0
     @GestureState private var sidebarDrag: CGFloat = 0
     @AppStorage(MiniPlayerStyle.preferenceKey) private var miniPlayerStyle = MiniPlayerStyle.automatic
@@ -104,7 +105,7 @@ private struct MusicWindow: View {
         if model.toolDriveSelected {
             return [model.activeSection.rawValue, archiveTransport.catalogReady ? "ready" : "loading"]
         }
-        if model.downloadsSelected { return [model.activeSection.rawValue] }
+        if model.downloadsSelected || model.iStreamSelected { return [model.activeSection.rawValue] }
         if let videoSection { return [videoSection.rawValue] }
         return ["music", model.libraryID, model.kind.rawValue, model.selectedGroup?.id ?? "", model.selectedDetail?.id ?? ""]
     }
@@ -113,7 +114,9 @@ private struct MusicWindow: View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
-                    resizableSidebar(availableWidth: geometry.size.width, defaultWidth: 216)
+                    if !sidebarHidden {
+                        resizableSidebar(availableWidth: geometry.size.width, defaultWidth: 216)
+                    }
                     mainPanel.frame(maxWidth: .infinity, maxHeight: .infinity)
                         .pageTransition(on: browseRoute)
                         .clipped()
@@ -193,6 +196,8 @@ private struct MusicWindow: View {
                     }
                     sidebarButton(model.sectionName(.downloads), icon: "arrow.down.circle",
                                   selected: model.downloadsSelected, action: model.selectDownloads)
+                    sidebarButton(model.sectionName(.iStream), icon: "play.rectangle.on.rectangle",
+                                  selected: model.iStreamSelected, action: model.selectIStream)
                 }
                 .padding(padding)
             }
@@ -293,7 +298,9 @@ private struct MusicWindow: View {
 
     private var standardPanel: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if model.downloadsSelected {
+            if model.iStreamSelected {
+                IStreamSection(library: model, openSettings: { showSettings = true })
+            } else if model.downloadsSelected {
                 DownloadsBrowser(library: model)
             } else if let videoSection, !model.serverID.isEmpty {
                 PlexVideoBrowser(kind: videoSection, server: model.serverID, service: model.service,
@@ -392,6 +399,8 @@ private struct MusicWindow: View {
     private var grid: some View {
         ScrollView {
             if model.selectedGroup == nil && model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                MusicListeningShelf(library: model)
+                    .padding(.horizontal, 28).padding(.bottom, model.listening.isEmpty ? 0 : 14)
                 PinnedMusicShelf(library: model) { searchTask?.cancel(); model.open($0) }
                     .padding(.horizontal, 28).padding(.bottom, model.pins.isEmpty ? 0 : 14)
             }
@@ -515,6 +524,11 @@ private struct MusicWindow: View {
         HStack(spacing: 16) {
             transportMetadata
             Spacer()
+            Button(sidebarHidden ? "Show sidebar" : "Hide sidebar", systemImage: "sidebar.left") {
+                sidebarHidden.toggle()
+            }
+            .labelStyle(.iconOnly)
+            .help(sidebarHidden ? "Show sidebar" : "Hide sidebar")
             miniPlayerButton
             transportButtons
             seekControl.frame(width: 130)

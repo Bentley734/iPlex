@@ -18,7 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-fun ToolDriveScreen(oled: Boolean, play: (List<PlayableTrack>) -> Unit) {
+fun ToolDriveScreen(oled: Boolean, play: (List<PlayableTrack>, Int, Long) -> Unit) {
     val context = LocalContext.current
     val repository = remember { ToolDriveRepository(context.applicationContext) }
     val scope = rememberCoroutineScope()
@@ -46,7 +46,26 @@ fun ToolDriveScreen(oled: Boolean, play: (List<PlayableTrack>) -> Unit) {
         OutlinedTextField(query, { query = it }, Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
             label = { Text("Search concerts") }, placeholder = { Text("Date, venue, city, or song") },
             leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true)
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (!loading && query.isBlank()) ListeningShelf(ListeningPoint.TOOL_DRIVE) { point ->
+            if (!opening) {
+                opening = true
+                error = ""
+                scope.launch {
+                    try {
+                        val ids = point.id.split(':')
+                        val show = shows.first { it.id == ids[1].toLong() }
+                        val source = show.sources.first { it.id == ids[2].toLong() }
+                        val tracks = repository.tracks(show, source)
+                        val index = point.index(tracks)
+                        require(index >= 0)
+                        play(tracks, index, point.position)
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { error = "This concert could not be resumed. Choose another recording." }
+                    finally { opening = false }
+                }
+            }
+        }
+        if (loading || opening) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (error.isNotEmpty()) {
             Text(error, Modifier.padding(horizontal = 18.dp), color = MaterialTheme.colorScheme.error)
             if (shows.isEmpty()) TextButton(onClick = { loadAttempt++ }, Modifier.padding(horizontal = 12.dp)) { Text("Try again") }
@@ -85,7 +104,7 @@ fun ToolDriveScreen(oled: Boolean, play: (List<PlayableTrack>) -> Unit) {
                                     opening = true
                                     error = ""
                                     scope.launch {
-                                        try { play(repository.tracks(show, source)); selected = null }
+                                        try { play(repository.tracks(show, source), 0, 0L); selected = null }
                                         catch (cancelled: CancellationException) { throw cancelled }
                                         catch (_: Exception) { error = "This recording could not be streamed. Try another source or check your connection." }
                                         finally { opening = false }

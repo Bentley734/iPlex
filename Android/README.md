@@ -19,7 +19,15 @@ signing certificate; they are separate from the stable four-platform release.
 - Liquid Glass and Liquid Glass OLED themes, custom text/accent colors, and the Prismatic Note Dark icon.
 - The bundled Tool Drive concert catalog, search, recording selection, and live audio streaming.
 
-This first preview streams media. Offline downloads, equalizer controls, the classic mini-player skins, and Android TV support have not been ported. A Play Store release and stable signed APK update channel require a production signing setup. Development APK certificates can change between CI runs, so a later preview may require uninstalling the earlier preview before installation.
+- **Continue Watching** reads in-progress movies and episodes from the selected Plex library. Video playback resumes from Plex, reports every five seconds and on pause, seek and stop, and marks completed titles watched. Use × to dismiss a card on Plex. Timeline writes are best effort and require a reachable server.
+- **Continue Listening** keeps the last playable position in each Plex music library and one Tool Drive recording on this device. Tap to reload the album, playlist or recording and seek to the saved track. Use × to dismiss it. Disconnecting Plex clears its listening positions.
+- **iStream** is the last navigation item, directly after **Downloads**. Discover movies and TV through Cinemeta and anime through AniList, or save titles to a device watchlist. Opening a title checks matching libraries on the connected iPlex server, putting Plex results first. Episodes use season and episode numbers. Ambiguous matches and titles with incomplete metadata may need to be opened from Library.
+- Optionally provide a trusted HTTPS stream add-on manifest for the current session. This sends public title and episode IDs to the add-on. The Android client accepts direct HTTPS media URLs and does not resolve torrents or protected websites.
+- **Downloads** stores eligible single-file MP4, M4V, MOV, WebM and MKV videos privately in the app. Choose the download icon beside an iStream source. Plex downloads require the server to advertise sync permission. Keep the app running while saving. Adaptive playlists cannot be saved. A single download is limited to just under 2 GiB. Delete downloads from the Downloads screen before switching users on a shared device.
+- **PiP** on supported devices uses the video aspect ratio and moves the library task into the background.
+- **iStream buffering** requests eight seconds of startup buffer, twelve after a stall, and reads ahead toward three minutes with a 128 MiB buffer target. Media3 may start earlier for short clips or when it reaches its byte target. On unmetered networks, direct MP4, MOV, MKV and WebM streams with known lengths continue downloading while Media3 plays or pauses. The player reads from the same response and reuses buffered bytes for seeks. A private rolling file holds at most 2 GiB or half the available space, leaving at least 512 MiB free. Closing the player or switching to Compatibility Mode cancels the transfer and removes the temporary file. Adaptive playlists, metered connections and devices low on storage use standard in-memory buffering. Streaming can consume mobile data.
+
+Equalizer controls, the classic mini-player skins, and Android TV support have not been ported. A Play Store release and stable signed APK update channel require a production signing setup. Development APK certificates can change between CI runs, so a later preview may require uninstalling the earlier preview before installation.
 
 ## Build locally
 
@@ -33,6 +41,8 @@ bash ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
 
 On Windows, use `gradlew.bat` with the same arguments. The APK is written to
 `app/build/outputs/apk/debug/app-debug.apk`. Building does not install the app.
+The offline `DiskAheadTest` suite checks stream eligibility, storage limits, read-ahead
+while paused, seek reuse, rollover, truncated responses and cancellation.
 
 The checked-in Gradle 8.13 wrapper verifies the distribution SHA-256. Build
 dependencies are pinned: AGP 8.13.2, Kotlin and Compose compiler 2.2.21,
@@ -49,6 +59,10 @@ the Gradle Plugin Portal. Dependency versions and HTTPS verification are unchang
 The `prepareToolDriveCatalog` Gradle task copies the current
 `ToolDrive/Mobile/ToolDrive/catalog.json` into generated build assets before
 compilation. The catalog is not duplicated in this source tree.
+
+## Offline checks
+
+Run `./gradlew :app:testDebugUnitTest` after dependencies are available. `StreamCatalogTest` uses local JSON fixtures to check Plex-first ordering, conflicting identifiers, anime names and years, watchlist serialization, HTTPS add-on filtering, and watch progress commands. The phone and tablet smoke tests also check the new navigation and empty Downloads state. They do not need a Plex account.
 
 ## GitHub development builds
 

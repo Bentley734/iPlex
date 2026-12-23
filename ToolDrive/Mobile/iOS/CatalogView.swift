@@ -172,35 +172,7 @@ struct CatalogView: View {
                 searchField
                 if store.home.showStats { HomeArchiveStats() }
                 OnThisDayCard { open($0, true) }
-                if let saved = audio.resumePoint, !audio.isVisible {
-                    HStack(spacing: 0) {
-                        Button {
-                            Task { await audio.resumeLastShow(archive: store, library: library, plex: plex) }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Label("Resume a Show", systemImage: "play.circle.fill").font(.headline)
-                                Text(saved.title + " · " + saved.trackTitle)
-                                    .font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(12)
-                            .contentShape(Rectangle())
-                        }
-                        .accessibilityIdentifier("catalog.resumeShow")
-                        Button {
-                            audio.clearResumePoint()
-                        } label: {
-                            Image(systemName: "xmark").font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .accessibilityLabel("Clear saved playback position")
-                        .accessibilityIdentifier("catalog.clearResumeShow")
-                    }
-                    .buttonStyle(.plain)
-                    .archiveControl()
-                }
+                ArchiveListeningShelf()
                 DisclosureGroup("Recently Listened") {
                     if store.recentlyListened.isEmpty {
                         Text("Completed shows will appear here.").foregroundStyle(.secondary)

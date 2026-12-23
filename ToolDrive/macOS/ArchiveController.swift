@@ -71,6 +71,7 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
     private var comparisonPlaying: Int?
     private let albumRequests = RecordingTrackRequests()
     private var albumOperation: UpdateOperation?
+    private var resumingAlbum = false
     private var albumSelection: (album: LiveAlbum, tracklist: LiveAlbumTracklist, session: Int)?
     lazy var playerController = PlayerController(media: playerMediaService)
     lazy var plexService = PlexService(
@@ -80,6 +81,7 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
     var liveDownloadLinks = LiveMediaService.DownloadLinks()
     var downloadResolvers = [Int: LiveMediaService]()
     var downloadBrowsers = [Int: AnyObject]()
+    private let listening = ArchiveListening()
     var playerTracks = [[String: Any]]()
     var lastPlayerState = [String: Any]()
     var playerContextLabel = ""
@@ -203,8 +205,7 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
             removeCustomBackground: () => window.webkit.messageHandlers.customBackground.postMessage("remove"),
             listenedShows: \(javascriptJSON(testing ? [] : UserDefaults.standard.stringArray(forKey: "listenedConcertIDs") ?? [])),
             saveListenedShows: ids => window.webkit.messageHandlers.listenedShows.postMessage(JSON.stringify(ids)),
-            resumeShow: \(javascriptJSON(UserDefaults.standard.dictionary(forKey: "resumeShow") ?? [:])),
-            saveResumeShow: value => window.webkit.messageHandlers.resumeShow.postMessage(JSON.stringify({point: value})),
+            listening: value => window.webkit.messageHandlers.resumeShow.postMessage(JSON.stringify(value)),
             liquidGlassAvailable: true,
             nativeGlassToolbar: \(supportsNativeGlassToolbar),
             liquidGlassEnabled: \(liquidGlassEnabled),
@@ -259,12 +260,15 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
             guard let self, self.catalogActive == active, self.web != nil else { return }
             if active {
                 if self.transport?.catalogReady == true {
+                    self.publishListening()
                     self.openReadyCatalog()
                 }
             } else {
                 self.cancelPlexSearch()
                 self.stopComparisonPreview(notify: true)
+                self.cancelAlbumResume()
                 self.playerController.pause()
+                if self.listening.update(self.lastPlayerState, checkpoint: true) { self.publishListening() }
                 if let focused = self.window?.firstResponder as? NSView, focused.isDescendant(of: self.web) {
                     self.window?.makeFirstResponder(nil)
                 }
@@ -372,11 +376,51 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
     func evaluateCallback(_ name: String, _ value: Any) {
-        guard ["macLiveLinks", "macPlayerState", "macLibraryState", "macDownloadState", "macPlexState",
+        guard ["macLiveLinks", "macPlayerState", "macContinueListening", "macLibraryState", "macDownloadState", "macPlexState",
                "macVisualizerLevels", "macVisualizerWindowState", "macEqualizerState",
                "archiveComparisonTracks", "archivePreviewResult", "archiveAlbumResult"].contains(name) else { return }
         web?.evaluateJavaScript("window.\(name)?.(\(javascriptJSON(value)))", completionHandler: nil)
     }
+    private var listeningScope: ArchiveListening.PlexScope? {
+        guard let login = UserDefaults.standard.string(forKey: "PlexMediaLoginScope"), !login.isEmpty,
+              let server = plexService.preferredServerID, let library = plexService.preferredLibraryID else { return nil }
+        return .init(login: login, server: server, library: library)
+    }
+
+    private func publishListening() {
+        evaluateCallback("macContinueListening", listening.visible(in: listeningScope).map(\.summary))
+    }
+
+    private func beginRecording(_ source: ArchiveListening.Source?, title: String = "",
+                                showID: Int? = nil, allowUnversionedAlbum: Bool = false) {
+        if source != nil { cancelAlbumResume() }
+        if listening.update(lastPlayerState, checkpoint: true) { publishListening() }
+        listening.begin(source, title: title, showID: showID, allowUnversionedAlbum: allowUnversionedAlbum)
+    }
+
+    private func handleListening(_ request: [String: Any]) {
+        guard let id = request["id"] as? String, let action = request["action"] as? String,
+              let point = listening.visible(in: listeningScope).first(where: { $0.id.uuidString == id }) else { return }
+        if action == "remove" {
+            listening.remove(point.source)
+            publishListening()
+            return
+        }
+        guard action == "play", catalogActive else { return }
+        let position = point.position
+        switch point.source {
+        case .archive(let show, let source):
+            handlePlayer(["action": "load", "showId": show, "sourceId": source], resume: position)
+        case .library(let source):
+            playLibrary(sourceID: source, startTrack: position.index, resume: position)
+        case .plex(_, let date, let version):
+            searchPlex(date: date, preferredVersion: version, autoplay: true, context: point.title,
+                       allowUnversionedAlbum: point.allowUnversionedAlbum, resume: position, showID: point.showID)
+        case .album(let id):
+            handleAlbum("album", ["albumId": id, "session": -1], resume: position)
+        }
+    }
+
     func configurePlayerCallbacks() {
         playerController.onEqualizerAvailability = { [weak self] available in
             self?.evaluateCallback("macEqualizerState", ["available": available as Any? ?? NSNull()])
@@ -396,9 +440,18 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
             self.publishPlayerState()
         }
         playerController.onStateChange = { [weak self] event in
-            if event["status"] as? String == "playing" { self?.stopComparisonPreview(notify: true); self?.pauseOutsidePlayback?() }
-            self?.lastPlayerState = event
-            self?.publishPlayerState()
+            guard let self else { return }
+            let status = event["status"] as? String
+            if status == "playing" { self.stopComparisonPreview(notify: true); self.pauseOutsidePlayback?() }
+            if status == "idle", self.lastPlayerState["status"] as? String != "idle" { self.beginRecording(nil) }
+            if status == "finished", self.lastPlayerState["status"] as? String != "finished",
+               let count = event["trackCount"] as? Int, count > 0, event["completedTracks"] as? Int == count,
+               let showID = self.listening.showID {
+                self.web?.evaluateJavaScript("window.markArchiveShowListened?.(\(showID))", completionHandler: nil)
+            }
+            if self.listening.update(event) { self.publishListening() }
+            self.lastPlayerState = event
+            self.publishPlayerState()
         }
     }
     func resetRecordingEQ() {
@@ -451,6 +504,7 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         if let id = status.selectedServerID { value["serverId"] = id }
         if let name = status.selectedServerName { value["serverName"] = name }
         evaluateCallback("macPlexState", value)
+        publishListening()
     }
     func beginPlexConnection() {
         cancelPlexSearch()
@@ -608,7 +662,8 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
     }
     func searchPlex(date: String, preferredVersion: Int?, autoplay: Bool, context: String? = nil,
                     allowUnversionedAlbum: Bool = false, resume: DesktopResumePosition? = nil,
-                    refreshSelection: Bool = true) {
+                    refreshSelection: Bool = true, showID: Int? = nil) {
+        let scope = listeningScope
         if openPlexSettings != nil {
             guard plexService.hasStoredAccount, plexService.preferredLibraryID != nil else {
                 if autoplay { openPlexSettings?() }
@@ -618,9 +673,10 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
             if refreshSelection && (plexService.status.selectedServerID != plexService.preferredServerID ||
                                     plexService.status.selectedLibraryID != plexService.preferredLibraryID) {
                 refreshPlexServers { [weak self] in
-                    self?.searchPlex(date: date, preferredVersion: preferredVersion, autoplay: autoplay,
+                    guard let self, self.catalogActive, scope == self.listeningScope else { return }
+                    self.searchPlex(date: date, preferredVersion: preferredVersion, autoplay: autoplay,
                                      context: context, allowUnversionedAlbum: allowUnversionedAlbum, resume: resume,
-                                     refreshSelection: false)
+                                     refreshSelection: false, showID: showID)
                 }
                 return
             }
@@ -640,6 +696,7 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         plexSearchGeneration += 1
         let searchGeneration = plexSearchGeneration
         if autoplay {
+            cancelAlbumResume()
             playerController.stop()
             playerClosed = false
             playerUsesPlex = false
@@ -655,6 +712,11 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         publishPlexState(messageOverride: "Searching Plex for tool\(date)\(versionText)…")
         plexService.search(showDate: date, preferredVersion: preferredVersion, allowUnversionedAlbum: allowUnversionedAlbum) { [weak self] result in
             guard let self = self, searchGeneration == self.plexSearchGeneration else { return }
+            guard self.listeningScope == scope else {
+                self.cancelPlexSearch()
+                self.publishPlexState()
+                return
+            }
             self.plexSearching = false
             self.plexAutoplaySearch = false
             switch result {
@@ -668,11 +730,17 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
             case .success(let match):
                 _ = self.rememberPlexMatch(match)
                 self.publishPlexState(messageOverride: "Found the exact archive recording on Plex.")
-                if autoplay { self.playPlexMatch(match, context: context, resume: resume) }
+                if autoplay {
+                    self.playPlexMatch(match, context: context, resume: resume, showID: showID,
+                                       allowUnversionedAlbum: allowUnversionedAlbum)
+                }
             }
         }
     }
-    func playPlexMatch(_ match: PlexSearchResult, context: String? = nil, resume: DesktopResumePosition? = nil) {
+    func playPlexMatch(_ match: PlexSearchResult, context: String? = nil, resume: DesktopResumePosition? = nil,
+                       showID: Int? = nil, allowUnversionedAlbum: Bool = false) {
+        let source = listeningScope.map { ArchiveListening.Source.plex($0, date: match.showDate, version: match.version) }
+        beginRecording(source, title: context ?? match.collection, showID: showID, allowUnversionedAlbum: allowUnversionedAlbum)
         resetRecordingEQ()
         playerClosed = false
         playerUsesPlex = true
@@ -783,7 +851,7 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
             }
             searchPlex(date: source.date, preferredVersion: source.version, autoplay: true,
                        context: source.displayContext + " · Plex", allowUnversionedAlbum: source.allowsUnversionedPlexAlbum,
-                       resume: resumePosition(request))
+                       showID: source.showID)
         case "playMatch":
             if openPlexSettings != nil,
                !plexService.hasStoredAccount || plexService.status.selectedServerID != plexService.preferredServerID ||
@@ -914,7 +982,12 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         }
     }
 
-    private func handleAlbum(_ action: String, _ request: [String: Any]) {
+    private func cancelAlbumResume() {
+        if resumingAlbum { handleAlbum("cancelAlbum", [:]) }
+    }
+
+    private func handleAlbum(_ action: String, _ request: [String: Any], resume: DesktopResumePosition? = nil) {
+        resumingAlbum = resume != nil
         albumOperation?.cancel()
         albumOperation = nil
         albumRequests.cancel()
@@ -932,6 +1005,10 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
                 switch result {
                 case .success(let tracklist):
                     self.albumSelection = (album, tracklist, session)
+                    if let resume {
+                        self.playLiveAlbum(["session": session], resume: resume)
+                        return
+                    }
                     let tracks = tracklist.orderedTracks.map { row in
                         ["title": row.title, "order": row.trackOrder, "available": row.recordingId != nil,
                          "date": row.showDate ?? "", "venue": row.venue ?? ""] as [String: Any]
@@ -939,13 +1016,18 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
                     self.evaluateCallback("archiveAlbumResult", ["session": session, "tracks": tracks,
                                                                "refreshedAt": tracklist.refreshedAt ?? ""])
                 case .failure:
-                    self.evaluateCallback("archiveAlbumResult", ["session": session, "error": "Couldn’t load the live tracklist. Check your connection and try again."])
+                    if resume != nil {
+                        self.cancelAlbumResume()
+                        self.alert("Live album unavailable", "Couldn’t load the live tracklist. Check your connection and try again.")
+                    } else {
+                        self.evaluateCallback("archiveAlbumResult", ["session": session, "error": "Couldn’t load the live tracklist. Check your connection and try again."])
+                    }
                 }
             }
         }
     }
 
-    private func playLiveAlbum(_ request: [String: Any]) {
+    private func playLiveAlbum(_ request: [String: Any], resume: DesktopResumePosition? = nil) {
         guard let selection = albumSelection, integer(request["session"]) == selection.session else { return }
         let start = integer(request["order"])
         let rows = selection.tracklist.orderedTracks.compactMap { row -> (LiveAlbumTrack, ArchiveRecording)? in
@@ -958,16 +1040,22 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
             let found = LiveAlbumTracklist.playable(rows, in: manifests)
             let index = start == nil ? 0 : found.firstIndex { $0.row == start }
             guard !found.isEmpty, let index else {
-                self.evaluateCallback("archiveAlbumResult", ["session": selection.session, "playError": "This selection couldn’t be played. Check your connection and catalog updates."])
+                if resume != nil {
+                    self.cancelAlbumResume()
+                    self.alert("Live album unavailable", "Check your connection and catalog updates.")
+                } else {
+                    self.evaluateCallback("archiveAlbumResult", ["session": selection.session, "playError": "This selection couldn’t be played. Check your connection and catalog updates."])
+                }
                 return
             }
             if self.plexAutoplaySearch { self.cancelPlexSearch() }
             self.playerClosed = false
             self.playerUsesPlex = false
+            self.beginRecording(.album(selection.album.id), title: selection.album.title)
             self.playerContextLabel = "The TDP Live Album"
             self.resetRecordingEQ()
-            self.evaluateCallback("archiveAlbumResult", ["session": selection.session, "started": true])
-            self.playerController.loadArchiveAlbum(found.map(\.track), title: selection.album.title, startTrack: index)
+            if resume == nil { self.evaluateCallback("archiveAlbumResult", ["session": selection.session, "started": true]) }
+            self.playerController.loadArchiveAlbum(found.map(\.track), title: selection.album.title, startTrack: index, resume: resume)
         }
     }
     func openDownloadLink(_ context: CatalogSourceContext) {
@@ -1025,7 +1113,7 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
             }
         }
     }
-    func handlePlayer(_ request: [String: Any]) {
+    func handlePlayer(_ request: [String: Any], resume: DesktopResumePosition? = nil) {
         guard let action = request["action"] as? String else { return }
         switch action {
         case "loadAlbum": playLiveAlbum(request)
@@ -1038,6 +1126,7 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
             if plexAutoplaySearch { cancelPlexSearch() }
             playerClosed = false
             playerUsesPlex = false
+            beginRecording(.archive(show: showID, source: sourceID), title: context.displayContext, showID: showID)
             playerContextLabel = context.displayContext
             playerTracks = []
             lastPlayerState = ["status": "loading", "message": "Loading tracks from the Tool Drive Project…"]
@@ -1046,7 +1135,7 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
             playerController.loadLiveSource(showID: context.showID, sourceID: context.sourceID,
                                              date: context.date, version: context.version,
                                              venue: context.venue, versionLabel: context.versionLabel,
-                                             resume: resumePosition(request), trackNumber: integer(request["trackNumber"]))
+                                             resume: resume, trackNumber: integer(request["trackNumber"]))
         case "toggle": playerController.toggle()
         case "previous": playerController.previous()
         case "next": playerController.next()
@@ -1055,22 +1144,15 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         case "playTrack":
             if let index = integer(request["index"]) { playerController.selectTrack(index) }
         case "close":
+            cancelAlbumResume()
             if plexAutoplaySearch { cancelPlexSearch(closePendingPlayer: false) }
             playerClosed = true; playerUsesPlex = false
             playerController.stop(); publishPlayerState(overrideStatus: "closed")
         case "playLibrary":
             guard let sourceID = itemSourceID(request) else { return }
-            playLibrary(sourceID: sourceID, startTrack: integer(request["trackIndex"]) ?? 0, resume: resumePosition(request))
+            playLibrary(sourceID: sourceID, startTrack: integer(request["trackIndex"]) ?? 0)
         default: break
         }
-    }
-    private func resumePosition(_ request: [String: Any]) -> DesktopResumePosition? {
-        guard let point = request["position"] as? [String: Any], let index = integer(point["trackIndex"]),
-              index >= 0, let title = point["trackTitle"] as? String, !title.isEmpty,
-              let seconds = (point["seconds"] as? NSNumber)?.doubleValue, seconds.isFinite,
-              (0...86_400).contains(seconds) else { return nil }
-        return DesktopResumePosition(index: index, title: title, seconds: seconds,
-                                     completedTracks: integer(point["completedTracks"]) ?? 0)
     }
 
     func playLibrary(sourceID: Int, startTrack: Int, resume: DesktopResumePosition? = nil) {
@@ -1086,6 +1168,7 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         playerClosed = false
         playerUsesPlex = false
         playerContextLabel = [entry.source.date, entry.source.venue, entry.source.version].filter { !$0.isEmpty }.joined(separator: " · ")
+        beginRecording(.library(sourceID), title: playerContextLabel, showID: Int(entry.source.showID))
         playerTracks = []
         lastPlayerState = ["status": "loading", "message": "Opening lossless local audio…"]
         publishPlayerState()
@@ -1111,7 +1194,11 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
             NSWorkspace.shared.activateFileViewerSelecting([folder])
         case "remove":
             guard let sourceID = itemSourceID(request) else { return }
-            do { try library.remove(sourceID: sourceID); publishLibrary() }
+            do {
+                try library.remove(sourceID: sourceID)
+                if listening.remove(.library(sourceID)) { publishListening() }
+                publishLibrary()
+            }
             catch { publishLibrary(error: "The recording could not be removed. \(error.localizedDescription)") }
         default: break
         }
@@ -1220,11 +1307,7 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
             if value == "choose" { chooseCustomBackground() }
             if value == "remove" { removeCustomBackground() }
         } else if message.name == "resumeShow", let request = payload(value) {
-            if let point = request["point"] as? [String: Any], resumePosition(["position": point]) != nil {
-                UserDefaults.standard.set(point, forKey: "resumeShow")
-            } else if request["point"] is NSNull {
-                UserDefaults.standard.removeObject(forKey: "resumeShow")
-            }
+            handleListening(request)
         } else if message.name == "theme" {
             if setCatalogTheme(value), exclusiveGlassActive { syncLiquidGlassPage() }
         } else if message.name == "glassStyle", exclusiveGlassActive, let style = payload(value),
@@ -1295,6 +1378,7 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         syncLiquidGlassPage()
         publishIPlexAppearance()
         transport?.updateCatalog(ready: true)
+        publishListening()
         updateState("catalog", cacheNotice)
         if catalogActive { openReadyCatalog() }
         updateState("app", "Managed in iPlex Settings.")
@@ -1315,6 +1399,8 @@ final class AppDelegate: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
     }
 
     func stop() {
+        cancelAlbumResume()
+        beginRecording(nil)
         catalogOperation?.cancel()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         web?.configuration.userContentController.removeAllScriptMessageHandlers()

@@ -3,14 +3,18 @@ import Foundation
 import SQLite3
 #endif
 
+enum VideoWatchAction: String, Codable { case playing, paused, stopped, watched, unwatched, dismiss }
+
 struct VideoWatchRecord: Codable {
     let server: String
     let library: String
-    let item: PlexVideoItem
+    var item: PlexVideoItem
     let seconds: Double
     let watched: Bool
     let updatedAt: Double
     var explicitlyUnwatched: Bool? = nil
+    var pending: VideoWatchAction? = nil
+    var confirmed: Bool? = nil
 
     var canResume: Bool { seconds >= 5 && !watched }
 }
@@ -44,6 +48,8 @@ final class VideoWatchStore {
                 ON watch_state(server_id, library_id, watched, updated_at DESC);
             """
         guard sqlite3_exec(handle, schema, nil, nil, nil) == SQLITE_OK else { sqlite3_close(handle); return }
+        // Upgrade existing local records in place. Already-upgraded databases keep their pending changes.
+        sqlite3_exec(handle, "ALTER TABLE watch_state ADD COLUMN pending INTEGER NOT NULL DEFAULT 0", nil, nil, nil)
         database = handle
         #endif
     }
@@ -83,36 +89,139 @@ final class VideoWatchStore {
         #endif
     }
 
-    func update(server: String, library: String, item: PlexVideoItem, seconds: Double, watched: Bool,
-                explicitlyUnwatched: Bool = false) {
-        guard item.type == "movie" || item.type == "episode",
-              seconds.isFinite, seconds <= 30 * 24 * 60 * 60, watched || explicitlyUnwatched || seconds >= 5 else { return }
-        if !watched && !explicitlyUnwatched && record(server: server, library: library, id: item.id)?.watched == true { return }
-        let snapshot = PlexVideoItem(id: item.id, type: item.type, title: String(item.title.prefix(200)),
-                                     subtitle: String(item.subtitle.prefix(120)), summary: "", thumb: item.thumb)
-        let value = VideoWatchRecord(server: server, library: library, item: snapshot,
-                                     seconds: watched ? 0 : seconds, watched: watched,
-                                     updatedAt: Date.now.timeIntervalSince1970, explicitlyUnwatched: explicitlyUnwatched ? true : nil)
-        #if os(tvOS)
-        let old = records().filter { $0.server != server || $0.library != library || $0.item.id != item.id }
-        save([value] + old)
-        #else
-        guard let payload = try? encoder.encode(value) else { return }
-        withStatement("INSERT OR REPLACE INTO watch_state VALUES (?, ?, ?, ?, ?, ?)", [server, library, item.id]) { statement in
-            sqlite3_bind_double(statement, 4, value.updatedAt)
-            sqlite3_bind_int(statement, 5, watched ? 1 : explicitlyUnwatched ? -1 : 0)
-            _ = payload.withUnsafeBytes { sqlite3_bind_blob(statement, 6, $0.baseAddress, Int32($0.count), Self.transient) }
-            sqlite3_step(statement)
-        }
-        #endif
+    private var senders = Set<[String]>()
+
+    private func snapshot(_ item: PlexVideoItem) -> PlexVideoItem {
+        var value = PlexVideoItem(id: item.id, type: item.type, title: String(item.title.prefix(200)),
+                                  subtitle: String(item.subtitle.prefix(120)), summary: "", thumb: item.thumb)
+        value.duration = item.duration
+        value.seriesTitle = item.seriesTitle.map { String($0.prefix(160)) }
+        value.seasonNumber = item.seasonNumber
+        value.episodeNumber = item.episodeNumber
+        return value
     }
 
-    func clear(server: String, library: String, id: String) {
+    func report(service: PlexService, server: String, library: String, item: PlexVideoItem, seconds: Double,
+                action: VideoWatchAction) {
+        let scope = service.videoWatchScope
+        guard !scope.isEmpty, item.type == "movie" || item.type == "episode",
+              PlexParser.validPlaylistID(library), PlexParser.validPlaylistID(item.id),
+              seconds.isFinite, seconds >= 0, seconds <= 2_592_000 else { return }
+        let playback = action == .playing || action == .paused || action == .stopped
+        if playback && seconds < 5 { return }
+        let scoped = scope + ":" + server
+        var value = VideoWatchRecord(server: scoped, library: library, item: snapshot(item),
+                                     seconds: playback ? seconds : 0, watched: action == .watched,
+                                     updatedAt: Date.now.timeIntervalSince1970)
+        value.explicitlyUnwatched = action == .unwatched || action == .dismiss ? true : nil
+        value.pending = action
+        persist(value)
+        send(service: service, server: server, scope: scope, value: value, delayed: false)
+    }
+
+    // Coalesce seeks and serialize writes for each title. A delayed write must not replace a newer
+    // position recorded from a different device, or leak into a later sign-in on the same server.
+    private func send(service: PlexService, server: String, scope: String, value: VideoWatchRecord, delayed: Bool) {
+        let key = [value.server, value.library, value.item.id]
+        guard service.status.selectedServerID == server, senders.insert(key).inserted else { return }
+        Task { @MainActor in
+            defer { senders.remove(key) }
+            var retrying = delayed
+            var validated = false
+            while service.videoWatchScope == scope, service.status.selectedServerID == server,
+                  var next = record(server: value.server, library: value.library, id: value.item.id),
+                  var action = next.pending {
+                do {
+                    if !validated {
+                        let items = try await service.videoProgressItems(server: server, section: next.library,
+                                                                        type: next.item.type, ids: [next.item.id])
+                        guard let remote = items.first, service.videoWatchScope == scope else { return }
+                        validated = true
+                        guard record(server: next.server, library: next.library, id: next.item.id)?.updatedAt == next.updatedAt
+                            else { retrying = false; continue }
+                        if retrying, Double(remote.lastViewedAt ?? 0) > next.updatedAt {
+                            reconcile(remote, server: next.server, library: next.library, replacePending: true)
+                            return
+                        }
+                        if next.item.duration == nil { next.item.duration = remote.duration }
+                    }
+                    if retrying && (action == .playing || action == .paused) { action = .stopped }
+                    try await service.reportVideoWatch(server: server, scope: scope, record: next, action: action)
+                    guard service.videoWatchScope == scope else { return }
+                    if record(server: next.server, library: next.library, id: next.item.id)?.updatedAt == next.updatedAt {
+                        next.pending = nil
+                        next.confirmed = true
+                        persist(next)
+                        return
+                    }
+                    retrying = false
+                } catch { return } // Persisted with the resume record for the next connection.
+            }
+        }
+    }
+
+    func refresh(service: PlexService, server: String, library: String, type: String) async {
+        let scope = service.videoWatchScope
+        guard !scope.isEmpty, !library.isEmpty else { return }
+        let scoped = scope + ":" + server
         #if os(tvOS)
-        save(records().filter { $0.server != server || $0.library != library || $0.item.id != id })
+        let pending = records().filter { $0.server == scoped && $0.library == library && $0.pending != nil }
         #else
-        withStatement("DELETE FROM watch_state WHERE server_id = ? AND library_id = ? AND item_id = ?",
-                      [server, library, id]) { sqlite3_step($0) }
+        let pending = query("SELECT payload FROM watch_state WHERE server_id = ? AND library_id = ? AND pending = 1 LIMIT 24",
+                            [scoped, library])
+        #endif
+        for row in pending {
+            send(service: service, server: server, scope: scope, value: row, delayed: true)
+        }
+        do {
+            let remote = try await service.videoProgressItems(server: server, section: library, type: type)
+            guard !Task.isCancelled, service.videoWatchScope == scope, service.status.selectedServerID == server else { return }
+            for item in remote.prefix(100) { reconcile(item, server: scoped, library: library) }
+            // A missing row might have completed elsewhere, or the Plex listing might simply be truncated.
+            let seen = Set(remote.map(\.id))
+            let missing = recent(server: scoped, library: library).filter {
+                $0.item.type == type && $0.pending == nil && !seen.contains($0.item.id)
+            }.map(\.item.id)
+            guard !missing.isEmpty else { return }
+            let details = try await service.videoProgressItems(server: server, section: library, type: type, ids: missing)
+            guard !Task.isCancelled, service.videoWatchScope == scope, service.status.selectedServerID == server else { return }
+            for item in details { reconcile(item, server: scoped, library: library) }
+        } catch { /* Local progress remains usable while Plex is unavailable. */ }
+    }
+
+    func reconcile(_ item: PlexVideoItem, server: String, library: String, replacePending: Bool = false) {
+        guard item.type == "movie" || item.type == "episode" else { return }
+        let saved = record(server: server, library: library, id: item.id)
+        let viewed = Double(item.lastViewedAt ?? 0)
+        let position = item.resumeOffset ?? 0
+        let watched = position == 0 && (item.played == true || (item.viewOffset ?? 0) >= (item.duration ?? .infinity))
+        if let saved {
+            if !replacePending && saved.pending != nil { return }
+            let reset = saved.confirmed == true && (saved.canResume || saved.watched) &&
+                viewed == 0 && position == 0 && !watched
+            if !reset && viewed <= floor(saved.updatedAt) { return }
+        } else if position == 0 { return }
+        var value = VideoWatchRecord(server: server, library: library, item: snapshot(item), seconds: position,
+                                     watched: watched, updatedAt: viewed == 0 ? saved?.updatedAt ?? 0 : viewed)
+        value.explicitlyUnwatched = !watched && position == 0 ? true : nil
+        value.confirmed = true
+        persist(value)
+    }
+
+    private func persist(_ value: VideoWatchRecord) {
+        #if os(tvOS)
+        let old = records().filter { $0.server != value.server || $0.library != value.library || $0.item.id != value.item.id }
+        save(([value] + old).sorted { $0.updatedAt > $1.updatedAt })
+        #else
+        guard let payload = try? encoder.encode(value) else { return }
+        let sql = "INSERT OR REPLACE INTO watch_state (server_id, library_id, item_id, updated_at, watched, payload, pending) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        withStatement(sql, [value.server, value.library, value.item.id]) { statement in
+            sqlite3_bind_double(statement, 4, value.updatedAt)
+            sqlite3_bind_int(statement, 5, value.watched ? 1 : value.explicitlyUnwatched == true ? -1 : 0)
+            _ = payload.withUnsafeBytes { sqlite3_bind_blob(statement, 6, $0.baseAddress, Int32($0.count), Self.transient) }
+            sqlite3_bind_int(statement, 7, value.pending == nil ? 0 : 1)
+            sqlite3_step(statement)
+        }
         #endif
     }
 

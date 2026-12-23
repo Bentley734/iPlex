@@ -19,6 +19,7 @@ for asset in "$project"/Assets/*.png "$project"/Assets/*.icns; do
 done
 ditto --norsrc --noextattr --noqtn "$project/Assets/HeaderMarks" "$bundle/Contents/Resources/HeaderMarks"
 ditto --norsrc --noextattr --noqtn "$project/Assets/GlassBackgrounds" "$bundle/Contents/Resources/GlassBackgrounds"
+cp "$project/Windows/IStream/AnimeSources.json" "$bundle/Contents/Resources/"
 cp "$project"/Assets/VideoLAN-*.txt "$bundle/Contents/Resources/"
 cp "$project/Assets/install-update.sh" "$bundle/Contents/Resources/install-update.sh"
 ditto --norsrc --noextattr --noqtn "$project/ToolDrive/macOS/Resources" "$bundle/Contents/Resources/ToolDrive"

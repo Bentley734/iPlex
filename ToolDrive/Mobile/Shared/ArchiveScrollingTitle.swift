@@ -94,3 +94,62 @@ private struct ScrollingLine: View {
         } catch { /* The title, focus, available width or scene changed. */ }
     }
 }
+
+struct ArchiveListeningShelf: View {
+    @EnvironmentObject private var archive: ArchiveStore
+    @EnvironmentObject private var player: AudioPlayer
+    @EnvironmentObject private var library: MobileLibrary
+    @EnvironmentObject private var plex: MobilePlex
+
+    var body: some View {
+        let points = player.listeningPoints
+        if !points.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Continue Listening", systemImage: "play.circle.fill")
+                    .font(.headline).accessibilityAddTraits(.isHeader)
+                ScrollView(.horizontal) {
+                    HStack(spacing: 14) {
+                        ForEach(points, id: \.source) { saved in
+                            HStack(spacing: 4) {
+                                Button {
+                                    Task { await player.resumeShow(saved, archive: archive, library: library, plex: plex) }
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        ArchiveScrollingTitle(saved.title, active: false).font(.headline)
+                                        Text(saved.context).font(.caption).lineLimit(1)
+                                        Text(saved.trackTitle).font(.subheadline).lineLimit(1)
+                                        let seconds = Int(saved.seconds)
+                                        Text(String(format: "Resume at %d:%02d", seconds / 60, seconds % 60))
+                                            .font(.caption.monospacedDigit())
+                                    }
+                                    #if os(tvOS)
+                                    .frame(width: 475, alignment: .leading)
+                                    #else
+                                    .frame(width: 210, alignment: .leading)
+                                    #endif
+                                    .padding(10).contentShape(Rectangle())
+                                }
+                                Button { player.dismissRecording(saved) } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .frame(minWidth: 44, minHeight: 44)
+                                }
+                                .accessibilityLabel("Remove \(saved.title) from Continue Listening")
+                            }
+                            #if os(tvOS)
+                            .buttonStyle(.bordered)
+                            #else
+                            .buttonStyle(.plain)
+                            .archiveControl()
+                            #endif
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+                .scrollIndicators(.hidden)
+                #if os(tvOS)
+                .focusSection()
+                #endif
+            }
+        }
+    }
+}

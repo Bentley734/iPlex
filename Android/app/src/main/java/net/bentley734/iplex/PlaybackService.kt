@@ -72,7 +72,7 @@ internal object MediaRequests {
         } catch (_: Exception) { false }
     }
     fun video(track: PlayableTrack): String {
-        prepareMediaRequest(track)
+        if (track.offlineId.isEmpty()) prepareMediaRequest(track) else require(track.video && track.url.isEmpty())
         return UUID.randomUUID().toString().also { videos[it] = track }
     }
     fun forgetVideo(id: String) { videos.remove(id) }
@@ -153,6 +153,7 @@ internal fun prepareMediaRequest(track: PlayableTrack): PreparedMediaRequest {
 @OptIn(UnstableApi::class)
 internal class TrackMediaSourceFactory(
     private val context: Context,
+    private val ahead: VideoReadAhead? = null,
     private val lookup: (String) -> PlayableTrack? = MediaRequests::get,
 ) : MediaSource.Factory {
     private var drm: DrmSessionManagerProvider? = null
@@ -160,11 +161,19 @@ internal class TrackMediaSourceFactory(
 
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
         val track = requireNotNull(lookup(mediaItem.mediaId)) { "Open this item again from your library." }
+        if (track.offlineId.isNotEmpty()) {
+            val file = VideoFiles.file(context, track.offlineId)
+            require(track.video && track.url.isEmpty() && file.isFile)
+            return DefaultMediaSourceFactory(context).createMediaSource(mediaItem.buildUpon()
+                .setUri(android.net.Uri.fromFile(file)).setMimeType(MimeTypes.VIDEO_MP4).build())
+        }
         val request = prepareMediaRequest(track)
-        val http = OkHttpDataSource.Factory(mediaHttpClient(request))
+        val client = mediaHttpClient(request)
+        val http = OkHttpDataSource.Factory(ahead?.calls(client) ?: client)
             .setUserAgent("iPlex Android")
             .setDefaultRequestProperties(request.headers)
-        val factory = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http))
+        val source = ahead?.wrap(request.url, http) ?: http
+        val factory = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, source))
         drm?.let(factory::setDrmSessionManagerProvider)
         policy?.let(factory::setLoadErrorHandlingPolicy)
         return factory.createMediaSource(mediaItem.buildUpon()
@@ -181,6 +190,19 @@ internal class TrackMediaSourceFactory(
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private fun rememberAudio(player: Player) {
+        val request = player.currentMediaItem?.mediaId ?: return
+        val track = MediaRequests.get(request) ?: return
+        ListeningPoint.capture(this, request, track, player.currentPosition, player.playbackState == Player.STATE_ENDED)
+    }
+    private val tick = object : Runnable {
+        override fun run() {
+            val player = session?.player ?: return
+            if (player.isPlaying) rememberAudio(player)
+            handler.postDelayed(this, 5000)
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -193,6 +215,12 @@ class PlaybackService : MediaSessionService() {
                 setWakeMode(C.WAKE_MODE_NETWORK)
             }
         player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!isPlaying) rememberAudio(player)
+            }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) rememberAudio(player)
+            }
             override fun onTimelineChanged(timeline: Timeline, reason: Int) {
                 MediaRequests.acknowledgeQueue((0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId })
             }
@@ -216,6 +244,7 @@ class PlaybackService : MediaSessionService() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
         }
         session = builder.build()
+        handler.postDelayed(tick, 5000)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
@@ -228,7 +257,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
-        session?.run { player.release(); release() }
+        handler.removeCallbacks(tick)
+        session?.run { rememberAudio(player); player.release(); release() }
         session = null
         MediaRequests.clearAudio()
         super.onDestroy()

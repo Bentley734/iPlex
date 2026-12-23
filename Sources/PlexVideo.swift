@@ -29,6 +29,15 @@ struct PlexVideoItem: Identifiable, Equatable, Codable {
     var viewOffset: Double? = nil
     var played: Bool? = nil
     var seriesTitle: String? = nil
+    var lastViewedAt: Int? = nil
+    var seasonNumber: Int? = nil
+    var episodeNumber: Int? = nil
+
+    var resumeOffset: Double? {
+        guard let offset = viewOffset, offset.isFinite, offset >= 5, offset <= 2_592_000,
+              offset < (duration ?? .infinity) else { return nil }
+        return offset
+    }
 }
 
 struct PlexVideoSnapshot: Codable {
@@ -79,6 +88,7 @@ struct PlexVideoSource {
     let versions: [PlexVideoVersion]
     let showID: String?
     let transcodeEndpoint: URL
+    var metadata: PlexVideoItem? = nil
 
     func fallback(version: Int) -> URL? {
         guard var parts = URLComponents(url: transcodeEndpoint, resolvingAgainstBaseURL: false) else { return nil }
@@ -166,6 +176,10 @@ struct PlexVideoBrowser: View {
     @AppStorage(LibraryPageSize.preferenceKey) private var pageSize = LibraryPageSize.standard
     @AppStorage(LibraryArtworkSize.videoPosterPreferenceKey) private var posterSize = LibraryArtworkSize.medium
     @State private var recent = [VideoWatchRecord]()
+    @Environment(\.scenePhase) private var scenePhase
+    #if os(macOS)
+    @State private var hoveredResume: String?
+    #endif
     @State private var watchedItems = Set<String>()
 
     init(kind: PlexVideoKind, server: String, service: PlexService, serverReady: Bool,
@@ -230,6 +244,12 @@ struct PlexVideoBrowser: View {
         .task(id: [String(serverReady), String(discoveryRetry)]) {
             if serverReady { await discover() }
             else { discovered = false }
+        }
+        .task(id: [watchServer, selection, String(ready), String(scenePhase == .active), presentation?.id ?? ""]) {
+            guard ready, scenePhase == .active, presentation == nil else { return }
+            await VideoWatchStore.shared.refresh(service: service, server: server, library: selection,
+                                                 type: kind == .movies ? "movie" : "episode")
+            if !Task.isCancelled { refreshWatchState() }
         }
         .task(id: requestKey) {
             let current = UUID()
@@ -478,7 +498,7 @@ struct PlexVideoBrowser: View {
                         poster(item).frame(width: layout.posterWidth, height: layout.posterHeight)
                         HStack(alignment: .top) {
                             labels(item, reservesSpace: true)
-                            if watchedItems.contains(item.id) {
+                            if episodeWatched(item) {
                                 Image(systemName: "checkmark.circle.fill").accessibilityLabel("Watched")
                             }
                         }
@@ -550,74 +570,119 @@ struct PlexVideoBrowser: View {
         .disabled(!ready)
     }
 
+    private var watchServer: String { service.videoWatchScope + ":" + server }
+
     private var continueWatching: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Continue Watching").font(.title2.bold())
+            Text("Continue Watching").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 16) {
                     ForEach(recent, id: \.item.id) { record in
-                        Button {
-                            if record.item.type == "episode" { episodeDetail = record.item }
-                            else { presentation = record.item }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 5) {
-                                poster(record.item).frame(width: 150, height: 86)
-                                labels(record.item)
-                                Text("Resume at " + videoTime(record.seconds))
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }.frame(width: 150, alignment: .leading)
-                        }.glassHover(lift: true)
-                        .disabled(!ready).contextMenu { if ready { watchActions(record.item) } }
+                        resumeCard(record)
                     }
                 }
+                .padding(.vertical, 6)
             }
+            #if os(tvOS)
+            .focusSection()
+            #endif
         }.padding(.bottom, 18)
+    }
+
+    private func resumeCard(_ record: VideoWatchRecord) -> some View {
+        let item = record.item
+        #if os(tvOS)
+        let width: CGFloat = 360
+        #else
+        let width: CGFloat = 198
+        #endif
+        return ZStack(alignment: .topTrailing) {
+            Button { presentation = item } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    poster(item).frame(width: width, height: width * 9 / 16)
+                    if let duration = item.duration, duration > 0 {
+                        ProgressView(value: min(1, record.seconds / duration)).tint(theme.accent)
+                            .accessibilityLabel("Viewing progress")
+                    }
+                    Text(item.seriesTitle ?? item.title).font(.headline).lineLimit(1)
+                    if item.type == "episode" {
+                        let episode = item.seasonNumber.flatMap { season in
+                            item.episodeNumber.map { "S\(season) E\($0)" }
+                        } ?? item.subtitle
+                        Text([episode, item.title].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Text("Resume at " + videoTime(record.seconds)).font(.caption).foregroundStyle(.secondary)
+                }
+                .frame(width: width, alignment: .leading)
+                .padding(8)
+                .background(Color.primary.opacity(0.10), in: .rect(cornerRadius: 10))
+            }
+            #if os(tvOS)
+            .buttonStyle(.card)
+            #else
+            .buttonStyle(.plain)
+            #endif
+            .disabled(!ready)
+            .contextMenu { watchActions(item) }
+            #if !os(tvOS)
+            Button { changeWatch(item, .dismiss) } label: {
+                Image(systemName: "xmark.circle.fill").font(.title2).symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .black.opacity(0.75)).padding(10)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove from Continue Watching")
+            #if os(macOS)
+            .opacity(hoveredResume == item.id ? 1 : 0)
+            .help("Remove from Continue Watching")
+            #endif
+            #endif
+        }
+        #if os(macOS)
+        .onHover { over in
+            if over { hoveredResume = item.id }
+            else if hoveredResume == item.id { hoveredResume = nil }
+        }
+        #endif
+        .glassHover(lift: true)
+    }
+
+    private func changeWatch(_ item: PlexVideoItem, _ action: VideoWatchAction) {
+        VideoWatchStore.shared.report(service: service, server: server, library: selection, item: item,
+                                      seconds: 0, action: action)
+        refreshWatchState()
     }
 
     @ViewBuilder
     private func watchActions(_ item: PlexVideoItem) -> some View {
         if episodeWatched(item) {
-            Button("Mark Unwatched", systemImage: "eye.slash") {
-                if item.played == true {
-                    VideoWatchStore.shared.update(server: server, library: selection, item: item, seconds: 0,
-                                                  watched: false, explicitlyUnwatched: true)
-                } else {
-                    VideoWatchStore.shared.clear(server: server, library: selection, id: item.id)
-                }
-                refreshWatchState()
-            }
+            Button("Mark Unwatched", systemImage: "eye.slash") { changeWatch(item, .unwatched) }
         } else {
-            Button("Mark Watched", systemImage: "eye") {
-                VideoWatchStore.shared.update(server: server, library: selection, item: item, seconds: 0, watched: true)
-                refreshWatchState()
-            }
+            Button("Mark Watched", systemImage: "eye") { changeWatch(item, .watched) }
             if recent.contains(where: { $0.item.id == item.id }) {
-                Button("Remove from Continue Watching") {
-                    VideoWatchStore.shared.clear(server: server, library: selection, id: item.id)
-                    refreshWatchState()
-                }
+                Button("Remove from Continue Watching") { changeWatch(item, .dismiss) }
             }
         }
     }
 
     private func episodeWatched(_ item: PlexVideoItem) -> Bool {
         if watchedItems.contains(item.id) { return true }
-        guard item.played == true else { return false }
-        let saved = VideoWatchStore.shared.record(server: server, library: selection, id: item.id)
+        guard item.played == true, item.resumeOffset == nil else { return false }
+        let saved = VideoWatchStore.shared.record(server: watchServer, library: selection, id: item.id)
         return saved?.explicitlyUnwatched != true && saved?.canResume != true
     }
 
     private func resumePosition(for item: PlexVideoItem) -> Double? {
         if episodeWatched(item) { return nil }
-        if let local = VideoWatchStore.shared.record(server: server, library: selection, id: item.id) {
+        if let local = VideoWatchStore.shared.record(server: watchServer, library: selection, id: item.id) {
             return local.canResume ? local.seconds : nil
         }
-        return item.viewOffset.flatMap { $0 >= 5 ? $0 : nil }
+        return item.resumeOffset
     }
 
     private func refreshWatchState() {
-        recent = VideoWatchStore.shared.recent(server: server, library: selection)
-        watchedItems = VideoWatchStore.shared.watchedIDs(server: server, library: selection)
+        recent = VideoWatchStore.shared.recent(server: watchServer, library: selection)
+        watchedItems = VideoWatchStore.shared.watchedIDs(server: watchServer, library: selection)
     }
 
     private func poster(_ item: PlexVideoItem) -> some View {
@@ -670,6 +735,9 @@ struct PlexVideoBrowser: View {
                 try Task.checkCancellation()
                 guard generation == current else { return }
                 let fresh = page.items.filter { seen.insert($0.id).inserted }
+                for video in fresh where video.type == "movie" || video.type == "episode" {
+                    VideoWatchStore.shared.reconcile(video, server: watchServer, library: selection)
+                }
                 if currentOffset == 0 {
                     items = fresh
                     if showingRoot, let library = libraries.first(where: { $0.id == selection }) {
@@ -832,7 +900,7 @@ struct PlexVideoPoster: View {
     }
 }
 
-private struct PlexVideoSession: View {
+struct PlexVideoSession: View {
     @State var item: PlexVideoItem
     let server: String
     let section: String
@@ -868,6 +936,8 @@ private struct PlexVideoPlayback: View {
     @State private var pending = true
     @State private var resumeAt = CMTime.zero
     @State private var lastSaved = 0.0
+    @State private var loginScope = ""
+    @Environment(\.scenePhase) private var playbackScenePhase
     @State private var watched = false
     @State private var hasPrepared = false
     @State private var avReady = false
@@ -958,7 +1028,7 @@ private struct PlexVideoPlayback: View {
                 NativeVideoPlayer(url: native, startAt: resumeAt.seconds, subtitleMode: subtitleMode, progress: saveProgress, fallback: { seconds in
                     resumeAt = CMTime(seconds: seconds >= 5 ? seconds : lastSaved, preferredTimescale: 1_000)
                     forceTranscode = true
-                })
+                }, playbackState: reportProgress)
                 #if os(macOS)
                 .environment(\.macVideoPresentation, presentation)
                 #endif
@@ -1014,8 +1084,16 @@ private struct PlexVideoPlayback: View {
         .task {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(5)) } catch { return }
-                if avReady { saveProgress(player.currentTime().seconds, false) }
+                if avReady && player.timeControlStatus == .playing {
+                    saveProgress(player.currentTime().seconds, false)
+                }
             }
+        }
+        .onReceive(player.publisher(for: \.timeControlStatus)) { status in
+            if avReady && status == .paused { reportProgress(player.currentTime().seconds, .paused) }
+        }
+        .onChange(of: playbackScenePhase) { _, phase in
+            if phase != .active && avReady { reportProgress(player.currentTime().seconds, .paused) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemDidPlayToEndTime)) { event in
             guard let ended = event.object as? AVPlayerItem, ended === player.currentItem else { return }
@@ -1025,7 +1103,8 @@ private struct PlexVideoPlayback: View {
             #if os(macOS)
             presentation.end()
             #endif
-            if avReady { saveProgress(player.currentTime().seconds, false) }
+            if avReady { reportProgress(player.currentTime().seconds, .stopped) }
+            avReady = false
             player.pause()
             player.replaceCurrentItem(with: nil)
             stopFallback()
@@ -1074,7 +1153,7 @@ private struct PlexVideoPlayback: View {
             return
         }
         nextStatus = "Finding the next unwatched episode…"
-        let played = VideoWatchStore.shared.watchedIDs(server: server, library: section)
+        let played = VideoWatchStore.shared.watchedIDs(server: loginScope + ":" + server, library: section)
         do {
             let next = try await service.nextVideoEpisode(server: server, section: section,
                                                          showID: showID, after: item.id, excluding: played)
@@ -1098,10 +1177,20 @@ private struct PlexVideoPlayback: View {
     }
 
     private func saveProgress(_ seconds: Double, _ ended: Bool) {
-        guard !watched, ended || (seconds.isFinite && seconds >= 5) else { return }
-        lastSaved = seconds
-        watched = ended
-        VideoWatchStore.shared.update(server: server, library: section, item: item, seconds: seconds, watched: ended)
+        reportProgress(seconds, ended ? .watched : .playing)
+    }
+
+    private func reportProgress(_ seconds: Double, _ action: VideoWatchAction) {
+        guard loginScope == service.videoWatchScope, !loginScope.isEmpty, !watched,
+              action == .watched || (seconds.isFinite && seconds >= 5) else { return }
+        watched = action == .watched
+        lastSaved = watched ? 0 : seconds
+        var video = source?.metadata ?? item
+        if video.duration == nil, let duration = player.currentItem?.duration, duration.isNumeric {
+            video.duration = duration.seconds
+        }
+        VideoWatchStore.shared.report(service: service, server: server, library: section, item: video,
+                                      seconds: lastSaved, action: action)
     }
 
     private func switchToCompatibility() {
@@ -1135,11 +1224,16 @@ private struct PlexVideoPlayback: View {
         avReady = false
         if !hasPrepared {
             hasPrepared = true
-            let record = VideoWatchStore.shared.record(server: server, library: section, id: item.id)
+            loginScope = service.videoWatchScope
+            let scope = loginScope + ":" + server
+            if item.lastViewedAt != nil || item.viewOffset != nil {
+                VideoWatchStore.shared.reconcile(item, server: scope, library: section)
+            }
+            let record = VideoWatchStore.shared.record(server: scope, library: section, id: item.id)
             if let record {
                 lastSaved = record.canResume ? record.seconds : 0
             } else {
-                lastSaved = item.played == true ? 0 : item.viewOffset ?? 0
+                lastSaved = item.resumeOffset ?? 0
             }
             resumeAt = CMTime(seconds: lastSaved, preferredTimescale: 1_000)
         }
@@ -1155,6 +1249,14 @@ private struct PlexVideoPlayback: View {
                                                          subtitleMode: subtitleMode)
                 try Task.checkCancellation()
                 source = resolved
+                if let latest = resolved.metadata, service.videoWatchScope == loginScope {
+                    let scope = loginScope + ":" + server
+                    VideoWatchStore.shared.reconcile(latest, server: scope, library: section)
+                    if let record = VideoWatchStore.shared.record(server: scope, library: section, id: latest.id) {
+                        lastSaved = record.canResume ? record.seconds : 0
+                    } else { lastSaved = latest.resumeOffset ?? 0 }
+                    resumeAt = CMTime(seconds: lastSaved, preferredTimescale: 1_000)
+                }
             }
             let versions = selectedVersion < 0 ? resolved.versions : resolved.versions.filter { $0.id == selectedVersion }
             var direct: AVURLAsset?
@@ -1225,6 +1327,9 @@ private struct PlexVideoPlayback: View {
                     }
                     guard !Task.isCancelled, playback === player.currentItem else { return }
                     avReady = true
+                    #if os(macOS)
+                    presentation.updateVideoSize(playback.presentationSize)
+                    #endif
                     player.play()
                 }
             }
@@ -1242,6 +1347,10 @@ private struct SystemVideoPlayer: UIViewControllerRepresentable {
         let controller = AVPlayerViewController()
         controller.player = player
         controller.allowsPictureInPicturePlayback = true
+        controller.videoGravity = .resizeAspect
+        #if os(iOS)
+        controller.canStartPictureInPictureAutomaticallyFromInline = true
+        #endif
         controller.delegate = context.coordinator
         return controller
     }

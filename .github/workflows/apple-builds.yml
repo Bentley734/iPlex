@@ -3,6 +3,13 @@ name: Build Apple release packages
 on:
   workflow_dispatch:
     inputs:
+      apple_runner:
+        description: Apple runner pool for Xcode 26.3
+        type: choice
+        default: macos-15
+        options:
+          - macos-15
+          - macos-15-intel
       source_ref:
         description: Release tag or commit to build
         required: true
@@ -15,7 +22,7 @@ permissions:
 jobs:
   build:
     name: Build ${{ matrix.platform }}
-    runs-on: macos-15
+    runs-on: ${{ inputs.apple_runner == 'macos-15-intel' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 50
     strategy:
       fail-fast: false
@@ -24,6 +31,13 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
+      - name: Ensure the Metal compiler is available
+        if: matrix.platform != 'macOS'
+        run: |
+          if ! xcrun metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+            xcrun metal --version
+          fi
       - name: Check out build tooling
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
