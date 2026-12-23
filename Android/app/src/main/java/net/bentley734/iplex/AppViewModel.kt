@@ -25,6 +25,7 @@ data class LibraryState(
     val query: String = "",
     val path: List<LibraryItem> = emptyList(),
     val items: List<LibraryItem> = emptyList(),
+    val watching: List<LibraryItem> = emptyList(),
     val total: Int = 0,
     val nextStart: Int = 0,
     val hasMore: Boolean = false,
@@ -39,6 +40,7 @@ data class AppearanceSettings(
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = PlexRepository(application)
+    internal val stream = StreamModel(application, repository, viewModelScope)
     private val preferences = application.getSharedPreferences("appearance", 0)
     private val mutableState = MutableStateFlow(LibraryState(account = repository.hasAccount))
     val state = mutableState.asStateFlow()
@@ -52,7 +54,33 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var linking: Job? = null
     private var requestGeneration = 0L
 
-    init { if (repository.hasAccount) refreshServers() }
+    private var watchingJob: Job? = null
+    init {
+        if (repository.hasAccount) refreshServers()
+        viewModelScope.launch { repository.changed.collect { refreshWatching() } }
+    }
+
+    private fun refreshWatching() {
+        watchingJob?.cancel()
+        val snapshot = state.value
+        val library = snapshot.library ?: return
+        if (library.type !in listOf("movie", "show") || snapshot.server == null) return
+        watchingJob = viewModelScope.launch {
+            try {
+                val rows = repository.watching(library)
+                mutableState.update { if (it.server == snapshot.server && it.library == library) it.copy(watching = rows) else it }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Library browsing remains available. */ }
+        }
+    }
+
+    fun dismiss(item: LibraryItem) {
+        watchingJob?.cancel()
+        runRequest {
+            repository.dismiss(item)
+            mutableState.update { it.copy(watching = it.watching.filterNot { row -> row.id == item.id }) }
+        }
+    }
 
     fun setAppearance(value: AppearanceSettings) {
         if (!HEX.matches(value.text) || !HEX.matches(value.accent)) return
@@ -93,6 +121,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         linking?.cancel()
         request?.cancel()
         requestGeneration++
+        watchingJob?.cancel()
+        stream.close()
         repository.disconnect()
         mutableState.value = LibraryState()
     }
@@ -110,7 +140,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun selectServer(server: PlexServer) = runRequest { loadServer(server) }
 
     private suspend fun loadServer(server: PlexServer) {
-        mutableState.update { it.copy(server = null, library = null, libraries = emptyList(),
+        watchingJob?.cancel()
+        stream.close()
+        mutableState.update { it.copy(server = null, library = null, watching = emptyList(), libraries = emptyList(),
             path = emptyList(), items = emptyList(), query = "", hasMore = false) }
         val libraries = repository.selectServer(server)
         val selected = libraries.firstOrNull { it.id == repository.preferredLibraryId } ?: libraries.firstOrNull()
@@ -124,7 +156,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectLibrary(library: PlexLibrary) {
         repository.setSelectedLibrary(library)
-        mutableState.update { it.copy(library = library, kind = defaultKind(library),
+        mutableState.update { it.copy(library = library, watching = emptyList(), kind = defaultKind(library),
             path = emptyList(), items = emptyList(), query = "", hasMore = false) }
         loadPage()
     }
@@ -158,6 +190,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val library = snapshot.library ?: return
         val start = if (append) snapshot.nextStart else 0
         val parent = snapshot.path.lastOrNull()
+        if (!append && parent == null && snapshot.query.isBlank()) refreshWatching()
         val page = if (parent == null) repository.browse(library, snapshot.kind, start, snapshot.query)
             else repository.children(parent, start)
         mutableState.update {
@@ -182,6 +215,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }.coerceAtLeast(0)
             ready(tracks, index)
         }
+    }
+
+    internal fun resumeMusic(point: ListeningPoint, ready: (List<PlayableTrack>, Int, Long) -> Unit) = runRequest {
+        val tracks = repository.playable(LibraryItem(point.parent, point.title, point.type))
+        val index = point.index(tracks)
+        require(index >= 0) { "This track has left the collection." }
+        ready(tracks, index, point.position)
     }
 
     private fun runRequest(block: suspend () -> Unit) {

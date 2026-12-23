@@ -2,6 +2,8 @@ package net.bentley734.iplex
 
 import android.content.Context
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -177,9 +179,91 @@ class PlexRepository(context: Context) {
         )), if (item.type == "playlist") null else library.id, expected, start))
     }
 
-    suspend fun playable(item: LibraryItem): List<PlayableTrack> {
+    internal suspend fun linkedSources(title: StreamTitle, episode: StreamEpisode?): List<StreamSource> {
+        val linked = selectedServer ?: return emptyList()
+        if (!hasAccount || title.series != (episode != null)) return emptyList()
+        val kind = if (title.series) "show" else "movie"
+        val result = mutableListOf<StreamSource>()
+        for (library in availableLibraries.filter { it.type == kind }.sortedByDescending { it == selectedLibrary }) {
+            try {
+                val candidates = mutableListOf<JSONObject>()
+                for (name in listOf(title.name, title.original).distinct().filter(String::isNotBlank)) {
+                    val response = serverRequest("/library/sections/${library.id}/all", mapOf(
+                        "title" to name, "includeGuids" to "1", "X-Plex-Container-Size" to "100",
+                        "type" to if (title.series) "2" else "1"))
+                    val container = response.optJSONObject("MediaContainer") ?: continue
+                    if (PlexJson.belongs(container, library.id)) {
+                        candidates += container.rows("Metadata").filter { PlexJson.belongs(it, library.id) }
+                    }
+                }
+                val item = StreamCatalog.match(title, candidates) ?: continue
+                val key = item.optString("ratingKey")
+                val target = if (episode == null) LibraryItem(key, title.name, "movie") else {
+                    val leaves = serverRequest("/library/metadata/$key/allLeaves").optJSONObject("MediaContainer") ?: continue
+                    if (!PlexJson.belongs(leaves, library.id)) continue
+                    val row = leaves.rows("Metadata", 5000).singleOrNull {
+                        it.optString("type") == "episode" && PlexJson.belongs(it, library.id) &&
+                            it.optString("grandparentRatingKey", key) == key && it.optInt("parentIndex") == episode.season &&
+                            it.optInt("index") == episode.number && PlexJson.numericId.matches(it.optString("ratingKey"))
+                    } ?: continue
+                    LibraryItem(row.getString("ratingKey"), row.optString("title"), "episode")
+                }
+                val track = playable(target, library).first()
+                if (selectedServer !== linked) return emptyList()
+                result += StreamSource("Plex · ${linked.name} · ${library.title}", track, plex = true)
+            } catch (_: IOException) {
+                // A missing library on this server must not hide the other matches.
+            }
+        }
+        return result
+    }
+
+    internal suspend fun watching(library: PlexLibrary): List<LibraryItem> {
+        requireLibrary(library)
+        val type = if (library.type == "movie") "movie" else "episode"
+        val root = serverRequest("/library/sections/${library.id}/all", mapOf(
+            "type" to if (type == "movie") "1" else "4", "inProgress" to "1", "sort" to "lastViewedAt:desc",
+            "X-Plex-Container-Size" to "60"))
+        return authenticatedImages(PlexJson.page(root, library.id, type, 0)).items.filter { it.resumeMs > 0 }
+    }
+
+    private val progressLock = kotlinx.coroutines.sync.Mutex()
+    internal val changed = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    private val reports = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main.immediate)
+
+    internal suspend fun dismiss(item: LibraryItem) {
         require(PlexJson.numericId.matches(item.id))
-        val library = selectedLibrary ?: throw IOException("Choose a Plex library first.")
+        val server = selectedServer ?: return
+        val command = WatchCommand.dismiss(item.id)
+        progressLock.withLock {
+            if (server === selectedServer) send(server, command)
+        }
+    }
+
+    private suspend fun send(server: PlexServer, command: WatchCommand) {
+        request(selectedBase + command.path + "?" + query(command.values), method = command.method,
+            token = server.token, timeoutMs = 5000, parseJson = false)
+        if (selectedServer === server && command.values["state"] != "playing") changed.value++
+    }
+
+    private fun progress(id: String, duration: Long): (String, Long) -> Unit {
+        val server = checkNotNull(selectedServer)
+        return { state, time ->
+            reports.launch {
+                progressLock.withLock {
+                    if (server === selectedServer && hasAccount) {
+                        try { send(server, WatchCommand.report(id, duration, state, time)) }
+                        catch (_: IOException) { /* Continue playback on a temporary server outage. */ }
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun playable(item: LibraryItem, target: PlexLibrary? = selectedLibrary): List<PlayableTrack> {
+        require(PlexJson.numericId.matches(item.id))
+        val library = target ?: throw IOException("Choose a Plex library first.")
+        require(library in availableLibraries)
         val video = item.type == "movie" || item.type == "episode"
         val collection = item.type == "album" || item.type == "playlist"
         require(video || collection || item.type == "track") { "Select a track, album, playlist, movie, or episode." }
@@ -193,6 +277,7 @@ class PlexRepository(context: Context) {
         do {
             val root = serverRequest(path, mapOf("X-Plex-Container-Start" to offset.toString(), "X-Plex-Container-Size" to "200"))
             val container = root.optJSONObject("MediaContainer") ?: throw IOException("Plex returned invalid media metadata.")
+            if (item.type != "playlist" && !PlexJson.belongs(container, library.id)) throw IOException("Different library.")
             val rows = container.optJSONArray("Metadata") ?: JSONArray()
             val ordered = (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }
                 .let { if (item.type == "album") it.sortedWith(compareBy({ row -> row.optInt("parentIndex") }, { row -> row.optInt("index") })) else it }
@@ -202,7 +287,13 @@ class PlexRepository(context: Context) {
                 if (!collection && row.optString("ratingKey") != item.id) continue
                 if (item.type == "album" && row.has("parentRatingKey") && row.optString("parentRatingKey") != item.id) continue
                 val track = playableRow(row, video) ?: continue
-                result += track
+                result += if (video) track else {
+                    val session = preferences.getString("session", null) ?: UUID.randomUUID().toString().also {
+                        preferences.edit().putString("session", it).apply()
+                    }
+                    track.copy(listeningKey = "listen.${selectedServer!!.id}.${library.id}", session = session,
+                        collectionId = item.id, collectionType = item.type)
+                }
             }
             offset += rows.length()
             val more = collection && rows.length() > 0 && offset < container.optInt("totalSize", if (rows.length() >= 200) offset + 1 else offset)
@@ -229,7 +320,10 @@ class PlexRepository(context: Context) {
             return PlayableTrack(id, title, row.optString("grandparentTitle"), row.optString("parentTitle"),
                 selectedBase + path, imageUrl(row.optString("parentThumb", row.optString("thumb"))), row.optLong("duration"),
                 video, PlexJson.mime(version.optString("container"), video), headers(), compatibility,
-                row.optString("playlistItemID").takeIf(PlexJson.numericId::matches).orEmpty())
+                resumeMs = if (video) resumeOffset(row.optLong("viewOffset"), row.optLong("duration")) else 0,
+                report = if (video) progress(id, row.optLong("duration")) else null,
+                allowDownload = video && selectedServer?.allowSync == true,
+                queueItemId = row.optString("playlistItemID").takeIf(PlexJson.numericId::matches).orEmpty())
         }
         return null
     }
@@ -299,7 +393,7 @@ class PlexRepository(context: Context) {
         "X-Plex-Client-Identifier" to clientIdentifier, "X-Plex-Token" to selectedServer!!.token,
     )
 
-    private suspend fun request(url: String, method: String = "GET", token: String = "", limit: Int = 8 * 1024 * 1024, timeoutMs: Int = 18000): Any =
+    private suspend fun request(url: String, method: String = "GET", token: String = "", limit: Int = 8 * 1024 * 1024, timeoutMs: Int = 18000, parseJson: Boolean = true): Any =
         suspendCancellableCoroutine { continuation ->
             val active = AtomicReference<HttpURLConnection?>()
             val future = network.submit {
@@ -324,6 +418,10 @@ class PlexRepository(context: Context) {
                     if (method == "POST") { connection.doOutput = true; connection.setFixedLengthStreamingMode(0); connection.outputStream.close() }
                     val status = connection.responseCode
                     if (status !in 200..299) throw PlexHttpException(status)
+                    if (!parseJson) {
+                        if (continuation.isActive) continuation.resume(Unit)
+                        return@submit
+                    }
                     if (connection.contentLengthLong > limit) throw IOException("The Plex response was too large.")
                     val bytes = ByteArrayOutputStream()
                     connection.inputStream.use { input ->
@@ -403,7 +501,7 @@ internal object PlexJson {
                 val uri = entry.optString("uri")
                 if (!safeBase(uri)) null else PlexConnection(uri, entry.optBoolean("local"), entry.optBoolean("relay"))
             }.distinctBy { it.uri }.sortedBy { if (it.relay) 2 else if (it.local) 0 else 1 }
-            if (safe.isEmpty()) null else PlexServer(id, row.optString("name").take(300), token, safe)
+            if (safe.isEmpty()) null else PlexServer(id, row.optString("name").take(300), token, safe, row.optBoolean("allowSync", false))
         }.distinctBy { it.id }.sortedBy { it.name.lowercase() }
     }
 
@@ -443,6 +541,7 @@ internal object PlexJson {
                 row.optString("thumb", row.optString("parentThumb", row.optString("composite"))).takeIf(::safeImage).orEmpty(),
                 row.optLong("duration").coerceAtLeast(0), row.optInt("parentIndex"), row.optInt("index"),
                 row.optString("summary").take(8000), row.optString("key").take(2048),
+                resumeOffset(row.optLong("viewOffset"), row.optLong("duration")),
                 row.optString("playlistItemID").takeIf(numericId::matches).orEmpty())
         }.let { if (expected == "track") it else it.distinctBy(LibraryItem::id) }
         val end = start.toLong() + rows.length()

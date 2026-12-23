@@ -122,6 +122,8 @@ private enum class Destination(val title: String, val icon: ImageVector) {
     Library("Library", Icons.Default.LibraryMusic),
     ToolDrive("Tool Drive", Icons.Default.Folder),
     Settings("Settings", Icons.Default.Settings),
+    Downloads("Downloads", Icons.Default.Download),
+    Stream("iStream", Icons.Default.LiveTv),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -145,6 +147,7 @@ private fun IPlexApp(model: AppViewModel, playback: PlaybackClient, requestNotif
     BackHandler(enabled = nowPlaying || destination != Destination.Library || state.path.isNotEmpty()) {
         when {
             nowPlaying -> nowPlaying = false
+            destination == Destination.Stream && model.stream.selected != null -> model.stream.close()
             destination != Destination.Library -> destination = Destination.Library
             else -> model.back()
         }
@@ -205,9 +208,17 @@ private fun IPlexApp(model: AppViewModel, playback: PlaybackClient, requestNotif
                                 "movie", "episode" -> video = item
                                 else -> model.open(item)
                             }
-                        }, ::play, { destination = Destination.Settings })
-                        Destination.ToolDrive -> ToolDriveScreen(appearance.oled) { tracks ->
-                            requestNotification(); playback.play(tracks)
+                        }, ::play, { destination = Destination.Settings }) { point ->
+                            model.resumeMusic(point) { tracks, index, position ->
+                                requestNotification(); playback.play(tracks, index, position)
+                            }
+                        }
+                        Destination.ToolDrive -> ToolDriveScreen(appearance.oled) { tracks, index, position ->
+                            requestNotification(); playback.play(tracks, index, position)
+                        }
+                        Destination.Downloads -> DownloadsScreen(model.stream, appearance.oled)
+                        Destination.Stream -> StreamScreen(model.stream, state.server?.name, appearance.oled) {
+                            destination = Destination.Downloads
                         }
                         Destination.Settings -> SettingsScreen(state, appearance, model) {
                             playback.stop(); model.disconnect()
@@ -224,7 +235,7 @@ private fun IPlexApp(model: AppViewModel, playback: PlaybackClient, requestNotif
                 if (item.thumb.isNotEmpty()) AsyncImage(item.thumb, null, Modifier.fillMaxWidth().heightIn(max = 220.dp).clip(RoundedCornerShape(16.dp)), contentScale = ContentScale.Crop)
                 if (item.subtitle.isNotEmpty()) Text(item.subtitle, color = MaterialTheme.colorScheme.primary)
                 Text(item.summary.ifEmpty { "Play this title from your Plex library." }, maxLines = 10, overflow = TextOverflow.Ellipsis)
-            } }, confirmButton = { TextButton(onClick = { video = null; play(item) }) { Text("Play") } },
+            } }, confirmButton = { TextButton(onClick = { video = null; play(item) }) { Text(if (item.resumeMs > 0) "Resume · ${formatTime(item.resumeMs)}" else "Play") } },
             dismissButton = { TextButton(onClick = { video = null }) { Text("Close") } })
     }
 }
@@ -242,7 +253,7 @@ private fun GlassPanel(modifier: Modifier = Modifier, content: @Composable Colum
 
 @Composable
 private fun LibraryScreen(state: LibraryState, model: AppViewModel, open: (LibraryItem) -> Unit,
-                          play: (LibraryItem) -> Unit, settings: () -> Unit) {
+                          play: (LibraryItem) -> Unit, settings: () -> Unit, resume: (ListeningPoint) -> Unit) {
     if (!state.account) {
         LinkScreen(state, model)
         return
@@ -269,6 +280,27 @@ private fun LibraryScreen(state: LibraryState, model: AppViewModel, open: (Libra
             if (state.library?.type == "artist") Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("album" to "Albums", "artist" to "Artists", "track" to "Tracks", "playlist" to "Playlists").forEach { (kind, title) ->
                     FilterChip(selected = state.kind == kind, onClick = { model.selectKind(kind) }, label = { Text(title) })
+                }
+            }
+            if (state.query.isBlank() && state.library?.type == "artist")
+                ListeningShelf("listen.${state.server.id}.${state.library.id}", resume)
+            if (state.query.isBlank() && state.watching.isNotEmpty()) {
+                Text("Continue Watching", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium)
+                androidx.compose.foundation.lazy.LazyRow(contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(state.watching, key = { it.id }) { row ->
+                        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.width(196.dp).clickable { play(row) }.padding(12.dp)) {
+                                    Text(row.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Resume · ${formatTime(row.resumeMs)}", style = MaterialTheme.typography.labelMedium)
+                                }
+                                IconButton(onClick = { model.dismiss(row) }) {
+                                    Icon(Icons.Default.Close, "Remove ${row.title} from Continue Watching")
+                                }
+                            }
+                        }
+                    }
                 }
             }
             var query by remember(state.kind, state.library?.id, state.query) { mutableStateOf(state.query) }
@@ -410,7 +442,7 @@ private fun ChoiceMenu(title: String, choices: List<String>, modifier: Modifier 
 }
 
 @Composable
-private fun Artwork(url: String, modifier: Modifier = Modifier) {
+internal fun Artwork(url: String, modifier: Modifier = Modifier) {
     Box(modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
         Icon(Icons.Default.MusicNote, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary.copy(alpha = .45f))
         if (url.isNotEmpty()) AsyncImage(url, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)

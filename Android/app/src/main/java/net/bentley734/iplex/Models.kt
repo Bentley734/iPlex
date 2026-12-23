@@ -15,6 +15,7 @@ data class PlexServer(
     val name: String,
     val token: String,
     val connections: List<PlexConnection>,
+    val allowSync: Boolean = false,
 )
 
 data class PlexLibrary(val id: String, val title: String, val type: String)
@@ -30,6 +31,7 @@ data class LibraryItem(
     val index: Int = 0,
     val summary: String = "",
     val key: String = "",
+    val resumeMs: Long = 0,
     val queueItemId: String = "",
 )
 
@@ -50,6 +52,15 @@ data class PlayableTrack(
     val mimeType: String = "",
     val headers: Map<String, String> = emptyMap(),
     val compatibilityUrl: String = "",
+    val resumeMs: Long = 0,
+    val report: ((String, Long) -> Unit)? = null,
+    val eagerBuffer: Boolean = false,
+    val allowDownload: Boolean = false,
+    val offlineId: String = "",
+    val listeningKey: String = "",
+    val collectionId: String = "",
+    val collectionType: String = "",
+    val session: String = "",
     val queueItemId: String = "",
 )
 
